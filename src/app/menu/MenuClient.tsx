@@ -5,6 +5,7 @@ import Link from 'next/link';
 import UpgradeModal from '@/components/UpgradeModal';
 import UnverifiedCostNotice from '@/components/UnverifiedCostNotice';
 import { COST_DATA_VERIFIED } from '@/lib/costVerification';
+import { costRatePercent, lineCost as recipeLineCost, recipeCost } from '@/lib/menuCost';
 
 interface RecipeIngredient {
   id: string;
@@ -25,7 +26,7 @@ interface MenuItem {
   name: string;
   sellingPrice: number;
   category?: string;
-  recipeItems: { id: string; quantity: number; ingredient: RecipeIngredient }[];
+  recipeItems: { id: string; quantity: number; unit?: string | null; ingredient: RecipeIngredient }[];
 }
 
 interface ExtractedItem {
@@ -476,8 +477,10 @@ export default function MenuClient({ initialMenuItems, initialCategoryOrder, tar
                             </div>
                           );
                         }
-                        const totalCost = item.recipeItems.reduce((s, r) => s + r.ingredient.costPerUnit * r.quantity, 0);
-                        const costRate = item.sellingPrice > 0 && item.recipeItems.length > 0 ? (totalCost / item.sellingPrice) * 100 : null;
+                        // 分量の単位を食材の登録単位に換算して計算（換算できない明細があれば null）
+                        const totalCost = recipeCost(item.recipeItems);
+                        const costRate = item.recipeItems.length > 0 ? costRatePercent(totalCost, item.sellingPrice) : null;
+                        const unitErrorCount = item.recipeItems.filter((r) => recipeLineCost(r) === null).length;
                         const unlinkedCount = item.recipeItems.filter((r) => r.ingredient.priceSource === 'unset').length;
                         const badgeColor = costRate === null || !COST_DATA_VERIFIED ? 'bg-gray-100 text-gray-400' :
                           unlinkedCount > 0 ? 'bg-amber-100 text-amber-700' :
@@ -493,12 +496,12 @@ export default function MenuClient({ initialMenuItems, initialCategoryOrder, tar
                                   <div className="text-xs text-gray-400 mt-0.5">
                                     ¥{item.sellingPrice.toLocaleString()}
                                     {COST_DATA_VERIFIED && item.recipeItems.length > 0 && (
-                                      <> · 材料費 ¥{totalCost.toFixed(0)}{unlinkedCount > 0 && <> · <span className="text-amber-500">未連動{unlinkedCount}件</span></>}</>
+                                      <> · 材料費 {totalCost === null ? '—' : `¥${totalCost.toFixed(0)}`}{unlinkedCount > 0 && <> · <span className="text-amber-500">未連動{unlinkedCount}件</span></>}</>
                                     )}
                                   </div>
                                 </div>
                                 <div className={`shrink-0 text-xs font-bold px-2 py-1 rounded-full ${badgeColor}`}>
-                                  {costRate === null ? 'レシピ未登録' : COST_DATA_VERIFIED ? `${costRate.toFixed(1)}%${unlinkedCount > 0 ? '※' : ''}` : '未検証'}
+                                  {unitErrorCount > 0 ? '単位要確認' : costRate === null ? 'レシピ未登録' : COST_DATA_VERIFIED ? `${costRate.toFixed(1)}%${unlinkedCount > 0 ? '※' : ''}` : '未検証'}
                                 </div>
                                 <span className="text-gray-300 shrink-0 text-xs">{isOpen ? '▲' : '▼'}</span>
                               </button>
@@ -514,14 +517,14 @@ export default function MenuClient({ initialMenuItems, initialCategoryOrder, tar
                                   <div className="space-y-1.5 pt-1">
                                     {item.recipeItems.map((ri) => {
                                       const badge = ingredientBadge(ri.ingredient);
-                                      const lineCost = ri.ingredient.costPerUnit * ri.quantity;
+                                      const lineCost = recipeLineCost(ri);
                                       return (
                                         <div key={ri.id} className="flex items-center justify-between bg-white rounded-lg border border-gray-100 px-3 py-2 text-xs">
                                           <div className="min-w-0">
-                                            <div className="font-medium truncate">{ri.ingredient.name} <span className="text-gray-400 font-normal">{ri.quantity}{ri.ingredient.unit}</span></div>
+                                            <div className="font-medium truncate">{ri.ingredient.name} <span className="text-gray-400 font-normal">{ri.quantity}{ri.unit || ri.ingredient.unit}</span>{lineCost === null && <span className="text-amber-600 font-normal"> ⚠ 単位を換算できません（食材は{ri.ingredient.unit}）</span>}</div>
                                             <div className={`mt-1 inline-block px-2 py-0.5 rounded-full ${badge.cls}`}>{badge.text}</div>
                                           </div>
-                                          {COST_DATA_VERIFIED && <div className="font-semibold text-gray-700 shrink-0 ml-2">¥{lineCost.toFixed(0)}</div>}
+                                          {COST_DATA_VERIFIED && lineCost !== null && <div className="font-semibold text-gray-700 shrink-0 ml-2">¥{lineCost.toFixed(0)}</div>}
                                         </div>
                                       );
                                     })}

@@ -38,6 +38,7 @@ export default async function MenuPage() {
     recipeItems: item.recipeItems.map((r) => ({
       id: r.id,
       quantity: r.quantity,
+      unit: r.unit,
       ingredient: {
         id: r.ingredient.id,
         name: r.ingredient.name,

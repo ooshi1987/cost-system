@@ -86,7 +86,8 @@ export default function HelpRecipePage() {
                 <p className="text-xs text-blue-700 font-semibold mb-1">💡 入力例</p>
                 <p className="text-xs text-blue-600 leading-relaxed">
                   「鶏もも肉（単位：g）」を選んで、使用量に「150」と入力<br />
-                  → 食材マスタの単価（例：0.6円/g）× 150g = 90円と計算されます
+                  → 食材マスタの単価（例：0.6円/g）× 150g = 90円と計算されます<br />
+                  食材が kg で登録されていても、分量の単位で「g」を選べば自動で換算します（1,000円/kg × 150g = 150円）。大さじ・小さじ・カップは ml に換算します
                 </p>
               </div>
             </div>

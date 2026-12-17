@@ -144,6 +144,7 @@ model RecipeItem {
   menuItemId    String
   ingredientId  String
   quantity      Float
+  unit          String?                              // 分量の単位（例 "g"）。null は食材の登録単位。原価計算時に食材の単位へ換算する
 
   menuItem      MenuItem    @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
   ingredient    Ingredient  @relation(fields: [ingredientId], references: [id], onDelete: Cascade)

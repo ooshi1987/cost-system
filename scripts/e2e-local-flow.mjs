@@ -180,6 +180,24 @@ check('6.5d 分量の更新で負の値は拒否される', r.status === 400, `s
 r = await api('POST', '/api/recipes', { menuItemId: menu.id, ingredientId: salt.id, quantity: 'abc' });
 check('6.6 分量が数字でない場合も500にならない', r.status === 400, `status=${r.status}`);
 
+// 単位換算: 鶏もも は伝票の kg で登録（500円/kg）。レシピは g で入れても kg に換算して計算する
+r = await api('POST', '/api/menu-items', { name: 'ダミー換算', sellingPrice: 500 });
+eq('6.7 換算確認用メニュー作成', r.status, 201);
+const convMenu = r.json;
+r = await api('POST', '/api/recipes', { menuItemId: convMenu.id, ingredientId: chicken.id, quantity: 150, unit: 'グラム' });
+eq('6.8 鶏もも 150g（グラム表記）を追加でき、単位は g で保存', [r.status, r.json?.unit], [201, 'g']);
+const convRecId = r.json?.id;
+let convMp = (await api('GET', '/api/reports')).json.menuProfits.find((m) => m.name === 'ダミー換算');
+eq('6.9 150g は 0.15kg に換算: 原価75円・原価率15%（150kg＝75,000円にならない）', [convMp?.costPrice, convMp?.costRate], [75, 15]);
+r = await api('POST', '/api/recipes', { menuItemId: menu.id, ingredientId: chicken.id, quantity: 1, unit: '個' });
+check('6.10 kg の食材に「個」は換算できないので拒否(400)', r.status === 400, `status=${r.status}`);
+r = await api('PUT', `/api/recipes/${convRecId}`, { quantity: 0.15, unit: 'kg' });
+eq('6.11 単位を kg に変えて 0.15 に更新', [r.status, r.json?.unit], [200, 'kg']);
+convMp = (await api('GET', '/api/reports')).json.menuProfits.find((m) => m.name === 'ダミー換算');
+eq('6.12 kg 0.15 でも原価75円', convMp?.costPrice, 75);
+r = await api('PUT', `/api/recipes/${convRecId}`, { quantity: 150, unit: 'ml' });
+check('6.13 重さの食材を ml に変える更新は拒否(400)', r.status === 400, `status=${r.status}`);
+
 // ── 7. その他の入力（食材・メニュー・小口現金） ──
 r = await api('POST', '/api/ingredients', { name: 'ダミー空欄単価', unit: 'g', costPerUnit: '' });
 check('7.1 食材の単価が空欄は拒否(400)', r.status === 400, `status=${r.status}`);

@@ -20,9 +20,16 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     const parsedCost = parseNonNegative(costPerUnit);
     if (parsedCost === null) return NextResponse.json({ error: '単価は0以上の数値で入力してください' }, { status: 400 });
-    const ingredient = await prisma.ingredient.update({
-      where: { id },
-      data: { name, unit, costPerUnit: parsedCost, category: category || null, priceSource: parsedCost > 0 ? 'manual' : 'unset' },
+    const ingredient = await prisma.$transaction(async (tx) => {
+      // 登録単位を変えるとき、単位を持たない（＝旧い登録単位で入れた）レシピ明細に旧単位を書き込んでおく。
+      // そうしないと 150(g) が 150kg と読み替わる。新しい単位と換算できない明細は原価を出さない（画面で要確認になる）。
+      if (unit !== existing.unit) {
+        await tx.recipeItem.updateMany({ where: { ingredientId: id, unit: null }, data: { unit: existing.unit } });
+      }
+      return tx.ingredient.update({
+        where: { id },
+        data: { name, unit, costPerUnit: parsedCost, category: category || null, priceSource: parsedCost > 0 ? 'manual' : 'unset' },
+      });
     });
     return NextResponse.json(ingredient);
   } catch (error) {

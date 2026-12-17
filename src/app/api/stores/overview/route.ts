@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuth } from '@/lib/auth';
+import { averageCostRate, hasComputableCost, menuProfit } from '@/lib/menuCost';
 
 export async function GET(request: NextRequest) {
   try {
@@ -33,28 +34,13 @@ export async function GET(request: NextRequest) {
         const foodCount      = ingredientGroups.find(g => g.type === 'food')?._count.id ?? 0;
         const seasoningCount = ingredientGroups.find(g => g.type === 'seasoning')?._count.id ?? 0;
 
-        // 平均原価率
-        const itemsWithCost = menuItems.filter(
-          item => item.sellingPrice > 0 && item.recipeItems.length > 0
-        );
-        let avgCostRate: number | null = null;
-        if (itemsWithCost.length > 0) {
-          const total = itemsWithCost.reduce((acc, item) => {
-            const cost = item.recipeItems.reduce(
-              (sum, ri) => sum + ri.ingredient.costPerUnit * ri.quantity, 0
-            );
-            return acc + (cost / item.sellingPrice) * 100;
-          }, 0);
-          avgCostRate = Math.round(total / itemsWithCost.length);
-        }
-
-        // 原価率が高いメニューTOP3
+        // 平均原価率・原価率が高いメニューTOP3（計算は menuCost に集約。単位換算もここで行う）
+        const itemsWithCost = menuItems.filter(hasComputableCost);
+        const avgCostRate = averageCostRate(itemsWithCost);
         const highCostMenus = itemsWithCost
           .map(item => {
-            const cost = item.recipeItems.reduce(
-              (sum, ri) => sum + ri.ingredient.costPerUnit * ri.quantity, 0
-            );
-            return { name: item.name, costRate: Math.round((cost / item.sellingPrice) * 100) };
+            const rate = menuProfit(item).costRate;
+            return { name: item.name, costRate: rate === null ? 0 : Math.round(rate) };
           })
           .filter(m => m.costRate > 30)
           .sort((a, b) => b.costRate - a.costRate)

@@ -2,13 +2,16 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { convertQuantity } from '@/lib/units';
 
 // ─── Types ───────────────────────────────────────────────
 
 interface ImportItem {
   name: string;
   qty: number | null;
-  unit: string;
+  unit: string;            // 分量の単位（原本どおり）
+  costUnit?: string;       // 単価の単位（仕入連動なら食材の登録単位）。未指定なら unit
+  unitMismatch?: boolean;
   unitCost: number | null;
   lineCost: number | null;
   ingredientId: string | null;
@@ -47,11 +50,21 @@ type Step = 'idle' | 'uploading' | 'preview' | 'saving' | 'done';
 
 // ─── Helpers ─────────────────────────────────────────────
 
+// 分量を単価の単位に換算した材料費（150g × 1,000円/kg → 150円）。換算できなければ null
+function itemCost(item: ImportItem): number | null {
+  if (item.qty !== null && item.unitCost !== null) {
+    const qty = convertQuantity(item.qty, item.unit, item.costUnit || item.unit);
+    return qty === null ? null : qty * item.unitCost;
+  }
+  return item.lineCost ?? 0;
+}
+
+function itemUnitError(item: ImportItem): boolean {
+  return item.qty !== null && convertQuantity(item.qty, item.unit, item.costUnit || item.unit) === null;
+}
+
 function cardTotal(card: ImportCard): number {
-  return card.items.reduce((sum, item) => {
-    if (item.qty !== null && item.unitCost !== null) return sum + item.qty * item.unitCost;
-    return sum + (item.lineCost ?? 0);
-  }, 0);
+  return card.items.reduce((sum, item) => sum + (itemCost(item) ?? 0), 0);
 }
 
 function cardUnlinkedCount(card: ImportCard): number {
@@ -62,6 +75,7 @@ function cardNeedsConfirm(card: ImportCard): boolean {
   if (card.excluded) return false;
   if (card.matchMode === 'candidate' && !card.confirmed) return true;
   if (cardUnlinkedCount(card) > 0) return true;
+  if (card.items.some(itemUnitError)) return true;
   if (card.statedTotalCost === null) return true;
   if (Math.abs(cardTotal(card) - card.statedTotalCost) >= 1) return true;
   return false;
@@ -141,8 +155,11 @@ export default function RecipeBatchImportPage() {
         const next = { ...it, ...patch };
         if (patch.name !== undefined && patch.name !== it.name) {
           next.ingredientId = null;
+          next.costUnit = next.unit;
           next.priceSource = next.unitCost && next.unitCost > 0 ? 'manual' : 'unset';
         }
+        // 未連動の材料は単価も分量と同じ単位で入れる
+        if (patch.unit !== undefined && !next.ingredientId) next.costUnit = patch.unit;
         if (patch.unitCost !== undefined) {
           next.priceSource = patch.unitCost && patch.unitCost > 0 ? 'manual' : 'unset';
         }
@@ -183,6 +200,7 @@ export default function RecipeBatchImportPage() {
           name: i.name,
           qty: i.qty,
           unit: i.unit,
+          costUnit: i.costUnit || i.unit,
           unitCost: i.unitCost,
           ingredientId: i.ingredientId,
         })),
@@ -357,9 +375,9 @@ export default function RecipeBatchImportPage() {
                       <div className="space-y-2 mb-3">
                         {card.items.map((item, ii) => {
                           const badge = item.priceSource === 'delivery'
-                            ? { text: `仕入連動${item.vendor ? ` ${item.vendor}` : ''}・¥${item.unitCost?.toFixed(2)}/${item.unit}`, cls: 'bg-green-50 text-green-700' }
+                            ? { text: `仕入連動${item.vendor ? ` ${item.vendor}` : ''}・¥${item.unitCost?.toFixed(2)}/${item.costUnit || item.unit}`, cls: 'bg-green-50 text-green-700' }
                             : item.priceSource === 'manual'
-                            ? { text: `手入力単価 ¥${item.unitCost?.toFixed(2)}/${item.unit}`, cls: 'bg-gray-100 text-gray-600' }
+                            ? { text: `手入力単価 ¥${item.unitCost?.toFixed(2)}/${item.costUnit || item.unit}`, cls: 'bg-gray-100 text-gray-600' }
                             : { text: '⚠ 単価未連動', cls: 'bg-amber-100 text-amber-700' };
                           return (
                             <div key={ii} className={`border rounded-lg p-2 ${item.priceSource === 'unset' ? 'bg-amber-50 border-amber-200' : 'border-gray-100'}`}>
@@ -379,10 +397,13 @@ export default function RecipeBatchImportPage() {
                               ) : (
                                 <div className="flex items-center justify-between text-xs">
                                   <span>{item.name} {item.qty}{item.unit}</span>
-                                  <span className="font-medium">¥{((item.qty ?? 0) * (item.unitCost ?? 0)).toFixed(0)}</span>
+                                  <span className="font-medium">{itemCost(item) === null ? '—' : `¥${(itemCost(item) ?? 0).toFixed(0)}`}</span>
                                 </div>
                               )}
                               <div className={`mt-1 inline-block text-xs px-2 py-0.5 rounded-full ${badge.cls}`}>{badge.text}</div>
+                              {itemUnitError(item) && (
+                                <div className="mt-1 text-xs text-red-600">⚠ 「{item.unit}」は単価の単位「{item.costUnit}」に換算できません。単位を直してください</div>
+                              )}
                             </div>
                           );
                         })}

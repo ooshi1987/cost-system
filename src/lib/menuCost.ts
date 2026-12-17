@@ -1,11 +1,34 @@
 // メニュー原価・原価率の計算（画面・API共通）。DB・環境変数にはアクセスしない。
 //
-// 前提: レシピの分量は「食材に登録された単位」と同じ単位で入力する（g↔kg などの換算は行わない）。
 // 食材の単価は 円/登録単位。仕入伝票の単位がそのまま登録単位になる（単位が違う伝票は保存時に拒否）。
+// レシピ明細は分量の単位（unit）を持てる。unit が空なら「食材の登録単位」で入れた分量として扱う（従来の明細）。
+// unit が登録単位と違えば、計算時に登録単位へ換算する（例: 1,000円/kg の食材を 150g → 150円）。
+// 換算できない明細（g と 個 など）は原価を出さない（null）。
+
+import { convertQuantity } from './units';
 
 export interface CostLine {
   quantity: number;
-  ingredient: { costPerUnit: number; priceSource?: string };
+  /** レシピ明細の分量の単位。null/未指定なら食材の登録単位 */
+  unit?: string | null;
+  ingredient: { costPerUnit: number; unit?: string; priceSource?: string };
+}
+
+/** 分量を食材の登録単位に直した値。換算できなければ null。 */
+export function quantityInIngredientUnit(line: CostLine): number | null {
+  if (!line.unit || !line.ingredient.unit) return line.quantity;
+  return convertQuantity(line.quantity, line.unit, line.ingredient.unit);
+}
+
+/** 明細1行の材料費（円）。換算できなければ null。 */
+export function lineCost(line: CostLine): number | null {
+  const qty = quantityInIngredientUnit(line);
+  return qty === null ? null : line.ingredient.costPerUnit * qty;
+}
+
+/** 単位を換算できない明細の数（食材の単位を後から変えた場合など） */
+export function unconvertibleCount(lines: readonly CostLine[]): number {
+  return lines.filter((line) => quantityInIngredientUnit(line) === null).length;
 }
 
 /** 小数第1位に丸める（原価率・利益の表示用） */
@@ -13,17 +36,23 @@ export function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-/** 材料費の合計（円）。空のレシピは 0。 */
-export function recipeCost(lines: readonly CostLine[]): number {
-  return lines.reduce((sum, line) => sum + line.ingredient.costPerUnit * line.quantity, 0);
+/** 材料費の合計（円）。空のレシピは 0。換算できない明細が1つでもあれば null（過小な原価を出さない）。 */
+export function recipeCost(lines: readonly CostLine[]): number | null {
+  let sum = 0;
+  for (const line of lines) {
+    const cost = lineCost(line);
+    if (cost === null) return null;
+    sum += cost;
+  }
+  return sum;
 }
 
 /**
  * 原価率（%）。販売価格が 0 以下・非数のときは null（0除算で Infinity/NaN を出さない）。
  * 丸めはしない。表示側で round1 を使う。
  */
-export function costRatePercent(cost: number, sellingPrice: number): number | null {
-  if (!Number.isFinite(cost) || !Number.isFinite(sellingPrice) || sellingPrice <= 0) return null;
+export function costRatePercent(cost: number | null, sellingPrice: number): number | null {
+  if (cost === null || !Number.isFinite(cost) || !Number.isFinite(sellingPrice) || sellingPrice <= 0) return null;
   return (cost / sellingPrice) * 100;
 }
 
@@ -38,14 +67,15 @@ export interface MenuLike {
   recipeItems: readonly CostLine[];
 }
 
-/** 原価率を計算できるメニュー（販売価格が正で、レシピが1件以上）か */
+/** 原価率を計算できるメニュー（販売価格が正で、レシピが1件以上、全明細の単位を換算できる）か */
 export function hasComputableCost(menu: MenuLike): boolean {
-  return menu.sellingPrice > 0 && menu.recipeItems.length > 0;
+  return menu.sellingPrice > 0 && menu.recipeItems.length > 0 && unconvertibleCount(menu.recipeItems) === 0;
 }
 
 /** メニュー別の原価・利益・原価率（レポート用。小数第1位に丸める） */
 export function menuProfit(menu: MenuLike) {
   const cost = recipeCost(menu.recipeItems);
+  if (cost === null) return { costPrice: null, profit: null, costRate: null };
   const rate = costRatePercent(cost, menu.sellingPrice);
   return {
     costPrice: round1(cost),

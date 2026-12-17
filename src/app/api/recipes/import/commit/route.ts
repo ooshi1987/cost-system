@@ -3,11 +3,13 @@ import { prisma } from '@/lib/prisma';
 import { getAuth } from '@/lib/auth';
 import { getEffectivePlan } from '@/lib/stripe';
 import { UserFacingError, userFacingMessage } from '@/lib/apiError';
+import { convertQuantity, normalizeUnit, resolveRecipeUnit } from '@/lib/units';
 
 interface CommitItem {
   name: string;
   qty: number | null;
-  unit: string;
+  unit: string;          // 分量の単位
+  costUnit?: string;     // 単価（unitCost）の単位。未指定なら unit
   unitCost: number | null;
   ingredientId: string | null;
 }
@@ -70,40 +72,67 @@ export async function POST(request: NextRequest) {
 
           for (const item of recipe.items) {
             if (!item.name.trim()) continue;
+            const name = item.name.trim();
+            const qtyUnit = normalizeUnit(item.unit)?.label ?? null;
+            const costUnit = normalizeUnit(item.costUnit)?.label ?? qtyUnit;
+
             let ingredientId = item.ingredientId;
             let existingIngredient = ingredientId
               ? await tx.ingredient.findFirst({ where: { id: ingredientId, storeId } })
               : null;
             if (ingredientId && !existingIngredient) ingredientId = null;
-
             if (!ingredientId) {
-              existingIngredient = await tx.ingredient.findFirst({ where: { storeId, name: item.name.trim() } });
-              if (existingIngredient) {
-                ingredientId = existingIngredient.id;
-              } else {
-                const created = await tx.ingredient.create({
-                  data: {
-                    storeId,
-                    name: item.name.trim(),
-                    unit: item.unit || 'g',
-                    costPerUnit: item.unitCost ?? 0,
-                    priceSource: item.unitCost && item.unitCost > 0 ? 'manual' : 'unset',
-                  },
-                });
-                ingredientId = created.id;
-              }
+              existingIngredient = await tx.ingredient.findFirst({ where: { storeId, name } });
+              if (existingIngredient) ingredientId = existingIngredient.id;
             }
 
-            // プレビューで単価を上書きした場合は手入力単価として反映
-            if (existingIngredient && item.unitCost !== null && item.unitCost !== existingIngredient.costPerUnit) {
-              await tx.ingredient.update({
-                where: { id: existingIngredient.id },
-                data: { costPerUnit: item.unitCost, priceSource: 'manual' },
+            let recipeUnit: string | null = null;
+            if (existingIngredient) {
+              // 分量の単位が食材の登録単位と違えば換算して計算する。換算できなければ登録しない（1000倍などの誤計算を防ぐ）
+              const resolved = resolveRecipeUnit(qtyUnit, existingIngredient.unit);
+              if (!resolved.ok) throw new UserFacingError(`「${name}」: ${resolved.error}`);
+              recipeUnit = resolved.unit;
+
+              // プレビューで単価を上書きした場合は手入力単価として反映（単価の単位を登録単位あたりに直す）
+              if (item.unitCost !== null && item.unitCost !== undefined) {
+                const perOne = costUnit ? convertQuantity(1, existingIngredient.unit, costUnit) : 1;
+                if (perOne === null) {
+                  throw new UserFacingError(`「${name}」: 単価の単位「${costUnit}」を登録単位「${existingIngredient.unit}」に換算できません`);
+                }
+                const costPerIngredientUnit = item.unitCost * perOne;
+                if (costPerIngredientUnit !== existingIngredient.costPerUnit) {
+                  await tx.ingredient.update({
+                    where: { id: existingIngredient.id },
+                    data: { costPerUnit: costPerIngredientUnit, priceSource: 'manual' },
+                  });
+                }
+              }
+            } else {
+              // 新しい食材は分量の単位で登録する。単価が別の単位なら分量の単位あたりに直す
+              const ingredientUnit = qtyUnit ?? costUnit ?? 'g';
+              let costPerUnit = item.unitCost ?? 0;
+              if (item.unitCost !== null && item.unitCost !== undefined && costUnit && costUnit !== ingredientUnit) {
+                const perOne = convertQuantity(1, ingredientUnit, costUnit);
+                if (perOne === null) {
+                  throw new UserFacingError(`「${name}」: 単価の単位「${costUnit}」を分量の単位「${ingredientUnit}」に換算できません`);
+                }
+                costPerUnit = item.unitCost * perOne;
+              }
+              const created = await tx.ingredient.create({
+                data: {
+                  storeId,
+                  name,
+                  unit: ingredientUnit,
+                  costPerUnit,
+                  priceSource: costPerUnit > 0 ? 'manual' : 'unset',
+                },
               });
+              ingredientId = created.id;
+              recipeUnit = ingredientUnit;
             }
 
             await tx.recipeItem.create({
-              data: { menuItemId: targetMenuItemId, ingredientId, quantity: item.qty ?? 0 },
+              data: { menuItemId: targetMenuItemId, ingredientId: ingredientId!, quantity: item.qty ?? 0, unit: recipeUnit },
             });
           }
 

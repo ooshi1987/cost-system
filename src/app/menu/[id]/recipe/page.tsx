@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import UnverifiedCostNotice from '@/components/UnverifiedCostNotice';
 import { COST_DATA_VERIFIED } from '@/lib/costVerification';
+import { costRatePercent, lineCost as recipeLineCost, recipeCost } from '@/lib/menuCost';
+import { convertQuantity, selectableUnits } from '@/lib/units';
 
 // ─── Types ───────────────────────────────────────────────
 
@@ -25,6 +27,7 @@ interface RecipeItemFull {
   id: string;
   ingredient: IngredientWithLinkage;
   quantity: number;
+  unit: string | null; // 分量の単位。null は食材の登録単位
 }
 
 interface MenuItemBasic {
@@ -77,11 +80,13 @@ export default function RecipePage() {
   // 食材追加フォーム
   const [addIngId, setAddIngId] = useState('');
   const [addQty, setAddQty] = useState('');
+  const [addUnit, setAddUnit] = useState('');
   const [addSubmitting, setAddSubmitting] = useState(false);
 
   // 編集シート（ボトムシート）
   const [editItem, setEditItem] = useState<RecipeItemFull | null>(null);
   const [editQty, setEditQty] = useState('');
+  const [editUnit, setEditUnit] = useState('');
   const [editCost, setEditCost] = useState('');
   const [editIngId, setEditIngId] = useState('');
   const [editSaving, setEditSaving] = useState(false);
@@ -110,9 +115,16 @@ export default function RecipePage() {
   }, [fetchRecipe, fetchIngredients]);
 
   // ─── 計算 ───────────────────────────────────────────────
-  const totalCost = recipeItems.reduce((s, r) => s + r.ingredient.costPerUnit * r.quantity, 0);
-  const costRate = menuItem && menuItem.sellingPrice > 0 ? (totalCost / menuItem.sellingPrice) * 100 : 0;
+  // 分量は食材の登録単位に換算して計算する（例: 1,000円/kg の食材を 150g → 150円）
+  const totalCostOrNull = recipeCost(recipeItems);
+  const totalCost = totalCostOrNull ?? 0;
+  const costRate = menuItem ? costRatePercent(totalCostOrNull, menuItem.sellingPrice) ?? 0 : 0;
   const unlinkedCount = recipeItems.filter((r) => getLinkageStatus(r.ingredient) === 'unlinked').length;
+  const unitErrorCount = recipeItems.filter((r) => recipeLineCost(r) === null).length;
+  const addIngredient = allIngredients.find((ing) => ing.id === addIngId);
+  const addUnitOptions = addIngredient ? selectableUnits(addIngredient.unit) : [];
+  const editIngredient = allIngredients.find((ing) => ing.id === editIngId) ?? editItem?.ingredient;
+  const editUnitOptions = editIngredient ? selectableUnits(editIngredient.unit) : [];
 
   const costRateColor =
     unlinkedCount > 0 ? 'text-amber-600' :
@@ -133,9 +145,9 @@ export default function RecipePage() {
       const res = await fetch('/api/recipes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ menuItemId: menuId, ingredientId: addIngId, quantity: parseFloat(addQty) }),
+        body: JSON.stringify({ menuItemId: menuId, ingredientId: addIngId, quantity: parseFloat(addQty), unit: addUnit || addIngredient?.unit }),
       });
-      if (res.ok) { setAddIngId(''); setAddQty(''); await fetchRecipe(); }
+      if (res.ok) { setAddIngId(''); setAddQty(''); setAddUnit(''); await fetchRecipe(); }
       else { const d = await res.json(); alert(d.error || '追加に失敗しました'); }
     } finally { setAddSubmitting(false); }
   };
@@ -144,6 +156,7 @@ export default function RecipePage() {
   const openEdit = (item: RecipeItemFull) => {
     setEditItem(item);
     setEditQty(String(item.quantity));
+    setEditUnit(item.unit || item.ingredient.unit);
     setEditCost(String(item.ingredient.costPerUnit));
     setEditIngId(item.ingredient.id);
   };
@@ -153,7 +166,7 @@ export default function RecipePage() {
     if (!editItem) return;
     setEditSaving(true);
     try {
-      const qtyChanged = parseFloat(editQty) !== editItem.quantity;
+      const qtyChanged = parseFloat(editQty) !== editItem.quantity || editUnit !== (editItem.unit || editItem.ingredient.unit);
       const costChanged = parseFloat(editCost) !== editItem.ingredient.costPerUnit;
       const ingChanged = editIngId !== editItem.ingredient.id;
 
@@ -163,14 +176,14 @@ export default function RecipePage() {
         await fetch('/api/recipes', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ menuItemId: menuId, ingredientId: editIngId, quantity: parseFloat(editQty) }),
+          body: JSON.stringify({ menuItemId: menuId, ingredientId: editIngId, quantity: parseFloat(editQty), unit: editUnitOptions.includes(editUnit) ? editUnit : editIngredient?.unit }),
         });
       } else {
         if (qtyChanged) {
           await fetch(`/api/recipes/${editItem.id}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ quantity: parseFloat(editQty) }),
+            body: JSON.stringify({ quantity: parseFloat(editQty), unit: editUnit }),
           });
         }
         if (costChanged) {
@@ -224,6 +237,14 @@ export default function RecipePage() {
           <p className="text-gray-500 text-sm mt-0.5">販売価格: ¥{menuItem.sellingPrice.toLocaleString()}</p>
         </div>
 
+        {/* 単位を換算できない明細（食材の単位を後から変えた場合など） */}
+        {unitErrorCount > 0 && (
+          <div className="mb-4 flex items-center gap-2 bg-red-50 border border-red-300 rounded-xl px-4 py-3 text-sm text-red-700">
+            <span className="text-base">⚠</span>
+            <span><span className="font-bold">単位を換算できない材料 {unitErrorCount}件</span> — 分量の単位を食材の単位に合わせてください（この間は原価を出しません）</span>
+          </div>
+        )}
+
         {/* 要確認バナー */}
         {unlinkedCount > 0 ? (
           <div className="mb-4 flex items-center gap-2 bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 text-sm text-amber-700">
@@ -239,7 +260,7 @@ export default function RecipePage() {
         <UnverifiedCostNotice />
 
         {/* 原価率カード */}
-        {COST_DATA_VERIFIED && <div className="bg-white rounded-xl shadow p-4 mb-4">
+        {COST_DATA_VERIFIED && unitErrorCount === 0 && <div className="bg-white rounded-xl shadow p-4 mb-4">
           <div className="flex items-baseline gap-3 mb-2">
             <span className={`text-4xl font-bold ${costRateColor}`}>{costRate.toFixed(1)}%</span>
             <span className="text-xs bg-amber-50 text-amber-700 border border-amber-200 rounded-full px-2.5 py-0.5 font-medium">
@@ -271,7 +292,7 @@ export default function RecipePage() {
               {recipeItems.map((item) => {
                 const badge = getLinkageBadge(item.ingredient);
                 const isUnlinked = badge.status === 'unlinked';
-                const lineCost = item.ingredient.costPerUnit * item.quantity;
+                const lineCost = recipeLineCost(item);
                 return (
                   <button
                     key={item.id}
@@ -282,11 +303,12 @@ export default function RecipePage() {
                       <div className="flex-1 min-w-0">
                         <div className="font-medium text-sm truncate">{item.ingredient.name}</div>
                         <div className="text-xs text-gray-400 mt-0.5">
-                          {item.quantity}{item.ingredient.unit}
+                          {item.quantity}{item.unit || item.ingredient.unit}
+                          {lineCost === null && <span className="text-red-600"> ⚠ 単位を換算できません（食材は{item.ingredient.unit}）</span>}
                         </div>
                       </div>
                       <div className="text-right flex-shrink-0 ml-2">
-                        {COST_DATA_VERIFIED && <div className="text-sm font-semibold text-gray-700">¥{lineCost.toFixed(0)}</div>}
+                        {COST_DATA_VERIFIED && lineCost !== null && <div className="text-sm font-semibold text-gray-700">¥{lineCost.toFixed(0)}</div>}
                         <div className="text-xs text-gray-400">›</div>
                       </div>
                     </div>
@@ -305,7 +327,7 @@ export default function RecipePage() {
               {/* 材料費合計 */}
               {COST_DATA_VERIFIED && <div className="flex justify-between items-center pt-3 border-t border-gray-100 px-1 mt-2">
                 <span className="text-sm text-gray-600 font-medium">材料費合計</span>
-                <span className="text-base font-bold text-gray-800">¥{totalCost.toFixed(0)}</span>
+                <span className="text-base font-bold text-gray-800">{totalCostOrNull === null ? '—' : `¥${totalCost.toFixed(0)}`}</span>
               </div>}
             </div>
           )}
@@ -319,7 +341,7 @@ export default function RecipePage() {
               <label className="block text-xs font-semibold mb-1 text-gray-600">食材・調味料</label>
               <select
                 value={addIngId}
-                onChange={(e) => setAddIngId(e.target.value)}
+                onChange={(e) => { setAddIngId(e.target.value); setAddUnit(''); }}
                 className="w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-amber-400"
                 required
               >
@@ -333,14 +355,28 @@ export default function RecipePage() {
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1 text-gray-600">数量</label>
-              <input
-                type="number"
-                value={addQty}
-                onChange={(e) => setAddQty(e.target.value)}
-                placeholder="例：100"
-                className="w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-amber-400"
-                required
-              />
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  step="any"
+                  value={addQty}
+                  onChange={(e) => setAddQty(e.target.value)}
+                  placeholder="例：100"
+                  className="flex-1 min-w-0 border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-amber-400"
+                  required
+                />
+                <select
+                  value={addUnit || addIngredient?.unit || ''}
+                  onChange={(e) => setAddUnit(e.target.value)}
+                  disabled={!addIngredient}
+                  aria-label="分量の単位"
+                  className="w-28 border rounded-lg px-2 py-2.5 text-sm focus:outline-none focus:border-amber-400 disabled:bg-gray-50"
+                >
+                  {addUnitOptions.length === 0 && <option value="">単位</option>}
+                  {addUnitOptions.map((u) => <option key={u} value={u}>{u}</option>)}
+                </select>
+              </div>
+              <AddUnitHint qty={addQty} unit={addUnit || addIngredient?.unit} ingredient={addIngredient} />
             </div>
             <button
               type="submit"
@@ -369,7 +405,11 @@ export default function RecipePage() {
                 <label className="block text-xs font-semibold mb-1 text-gray-600">食材</label>
                 <select
                   value={editIngId}
-                  onChange={(e) => setEditIngId(e.target.value)}
+                  onChange={(e) => {
+                    setEditIngId(e.target.value);
+                    const next = allIngredients.find((ing) => ing.id === e.target.value);
+                    if (next && !selectableUnits(next.unit).includes(editUnit)) setEditUnit(next.unit);
+                  }}
                   className="w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-amber-400"
                 >
                   {allIngredients.map((ing) => (
@@ -380,15 +420,25 @@ export default function RecipePage() {
 
               {/* 分量 */}
               <div>
-                <label className="block text-xs font-semibold mb-1 text-gray-600">
-                  分量 ({editItem.ingredient.unit})
-                </label>
-                <input
-                  type="number"
-                  value={editQty}
-                  onChange={(e) => setEditQty(e.target.value)}
-                  className="w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-amber-400"
-                />
+                <label className="block text-xs font-semibold mb-1 text-gray-600">分量</label>
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    step="any"
+                    value={editQty}
+                    onChange={(e) => setEditQty(e.target.value)}
+                    className="flex-1 min-w-0 border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-amber-400"
+                  />
+                  <select
+                    value={editUnit}
+                    onChange={(e) => setEditUnit(e.target.value)}
+                    aria-label="分量の単位"
+                    className="w-28 border rounded-lg px-2 py-2.5 text-sm focus:outline-none focus:border-amber-400"
+                  >
+                    {!editUnitOptions.includes(editUnit) && <option value={editUnit}>{editUnit}（換算不可）</option>}
+                    {editUnitOptions.map((u) => <option key={u} value={u}>{u}</option>)}
+                  </select>
+                </div>
               </div>
 
               {/* 単価（手入力/未連動のみ編集可） */}
@@ -414,7 +464,12 @@ export default function RecipePage() {
               {/* 小計プレビュー */}
               {editQty && editCost && (
                 <div className="text-sm text-gray-600 bg-gray-50 rounded-lg px-3 py-2">
-                  小計: ¥{(parseFloat(editQty) * parseFloat(editCost)).toFixed(0)}
+                  {(() => {
+                    const baseUnit = editIngredient?.unit ?? editItem.ingredient.unit;
+                    const qty = convertQuantity(parseFloat(editQty), editUnit, baseUnit);
+                    if (qty === null) return <>単位を換算できません（食材は{baseUnit}）</>;
+                    return <>小計: ¥{(qty * parseFloat(editCost)).toFixed(0)}{editUnit !== baseUnit && <span className="text-gray-400">（{editQty}{editUnit} = {+qty.toPrecision(6)}{baseUnit}）</span>}</>;
+                  })()}
                 </div>
               )}
             </div>
@@ -432,5 +487,17 @@ export default function RecipePage() {
         </div>
       )}
     </div>
+  );
+}
+
+// 分量の単位が食材の登録単位と違うとき、換算後の量を見せる（例: 150g = 0.15kg）
+function AddUnitHint({ qty, unit, ingredient }: { qty: string; unit: string | undefined; ingredient: IngredientBasic | undefined }) {
+  if (!ingredient || !unit || unit === ingredient.unit || !qty) return null;
+  const converted = convertQuantity(parseFloat(qty), unit, ingredient.unit);
+  if (converted === null) return null;
+  return (
+    <p className="text-xs text-gray-400 mt-1">
+      {qty}{unit} = {+converted.toPrecision(6)}{ingredient.unit}（単価 ¥{ingredient.costPerUnit.toFixed(2)}/{ingredient.unit} で計算）
+    </p>
   );
 }

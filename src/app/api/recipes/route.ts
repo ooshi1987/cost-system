@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuth } from '@/lib/auth';
 import { parsePositive } from '@/lib/inputNumbers';
+import { resolveRecipeUnit } from '@/lib/units';
 
 export async function GET(request: NextRequest) {
   try {
@@ -45,7 +46,7 @@ export async function POST(request: NextRequest) {
     const auth = await getAuth(request);
     if (!auth?.storeId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { menuItemId, ingredientId, quantity } = await request.json();
+    const { menuItemId, ingredientId, quantity, unit } = await request.json();
     if (!menuItemId || !ingredientId || quantity === undefined) {
       return NextResponse.json({ error: 'menuItemId, ingredientId, quantity は必須です' }, { status: 400 });
     }
@@ -60,8 +61,11 @@ export async function POST(request: NextRequest) {
     ]);
     if (!menuItem || !ingredient) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
+    const resolvedUnit = resolveRecipeUnit(unit, ingredient.unit);
+    if (!resolvedUnit.ok) return NextResponse.json({ error: resolvedUnit.error }, { status: 400 });
+
     const recipeItem = await prisma.recipeItem.create({
-      data: { menuItemId, ingredientId, quantity: parsedQuantity },
+      data: { menuItemId, ingredientId, quantity: parsedQuantity, unit: resolvedUnit.unit },
       include: { ingredient: true, menuItem: true },
     });
     return NextResponse.json(recipeItem, { status: 201 });

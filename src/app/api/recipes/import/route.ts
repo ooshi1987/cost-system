@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { getAuth } from '@/lib/auth';
 import { userFacingMessage } from '@/lib/apiError';
 import { consumeAiQuota } from '@/lib/aiUsage';
+import { convertQuantity, normalizeUnit } from '@/lib/units';
 
 // ─── 文字列突合ヘルパー ──────────────────────────────────
 
@@ -180,12 +181,20 @@ export async function POST(request: NextRequest) {
         }
 
         const qty = item.qty;
-        const lineCost = qty !== null && unitCost !== null ? qty * unitCost : item.line_cost;
+        // unit は分量の単位（原本どおり）、costUnit は単価の単位。
+        // 仕入連動の単価は食材の登録単位あたりなので、分量を登録単位に換算して材料費を出す（150g × 1,000円/kg → 150円）。
+        const unit = normalizeUnit(item.unit)?.label ?? matched?.unit ?? 'g';
+        const costUnit = matched && matched.costPerUnit > 0 ? matched.unit : unit;
+        const qtyInCostUnit = qty !== null ? convertQuantity(qty, unit, costUnit) : null;
+        const unitMismatch = qty !== null && qtyInCostUnit === null;
+        const lineCost = unitMismatch ? null : qtyInCostUnit !== null && unitCost !== null ? qtyInCostUnit * unitCost : item.line_cost;
 
         return {
           name: item.name,
           qty,
-          unit: (matched && matched.costPerUnit > 0) ? matched.unit : (item.unit || 'g'),
+          unit,
+          costUnit,
+          unitMismatch,
           unitCost,
           lineCost,
           ingredientId: matched?.id ?? null,
