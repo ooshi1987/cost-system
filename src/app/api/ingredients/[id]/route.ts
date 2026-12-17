@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuth, isOwner } from '@/lib/auth';
+import { parseNonNegative } from '@/lib/inputNumbers';
 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -17,7 +18,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     const existing = await prisma.ingredient.findFirst({ where: { id, storeId: auth.storeId } });
     if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
-    const parsedCost = parseFloat(costPerUnit);
+    const parsedCost = parseNonNegative(costPerUnit);
+    if (parsedCost === null) return NextResponse.json({ error: '単価は0以上の数値で入力してください' }, { status: 400 });
     const ingredient = await prisma.ingredient.update({
       where: { id },
       data: { name, unit, costPerUnit: parsedCost, category: category || null, priceSource: parsedCost > 0 ? 'manual' : 'unset' },

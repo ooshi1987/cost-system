@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuth, isOwner } from '@/lib/auth';
+import { parsePositive } from '@/lib/inputNumbers';
 import { getEffectivePlan } from '@/lib/stripe';
 
 export async function GET(request: NextRequest) {
@@ -35,6 +36,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'name と sellingPrice は必須です' }, { status: 400 });
     }
 
+    const parsedPrice = parsePositive(sellingPrice);
+    if (parsedPrice === null) return NextResponse.json({ error: '販売価格は0より大きい数値で入力してください' }, { status: 400 });
+
     // ── プラン制限チェック ──
     const tenant = await prisma.tenant.findUnique({ where: { id: auth.tenantId }, select: { plan: true, isInternal: true } });
     const plan = getEffectivePlan(tenant?.plan, tenant?.isInternal);
@@ -53,7 +57,7 @@ export async function POST(request: NextRequest) {
       data: {
         storeId: auth.storeId,
         name,
-        sellingPrice: parseFloat(sellingPrice),
+        sellingPrice: parsedPrice,
         category: category || null,
         sortOrder: sortOrder != null ? parseInt(sortOrder) : null,
       },

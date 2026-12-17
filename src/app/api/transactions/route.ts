@@ -4,6 +4,7 @@ import { getAuth } from '@/lib/auth';
 import { ensureDefaultCategories } from '@/lib/categories';
 import { getJapanMonthWindows, isDocumentDate, japanDateKey } from '@/lib/deliveryAmounts';
 import { lockStoreForWrite } from '@/lib/storeWriteLock';
+import { isPaymentMethod, parseNumberInput } from '@/lib/inputNumbers';
 
 // 経費の集計対象は Transaction(type:"expense") のみ。
 // DeliverySlip/DeliveryItem は食材単価更新専用のまま据え置き、P&Lには加算しない（二重計上防止）。
@@ -107,6 +108,13 @@ export async function POST(request: NextRequest) {
     if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
       return NextResponse.json({ error: 'amount は0以上の数値を指定してください' }, { status: 400 });
     }
+    if (method !== undefined && method !== null && method !== '' && !isPaymentMethod(method)) {
+      return NextResponse.json({ error: 'method は cash / cashless / transfer / other のいずれかを指定してください' }, { status: 400 });
+    }
+    const parsedStated = statedTotal === undefined || statedTotal === null || statedTotal === '' ? null : parseNumberInput(statedTotal);
+    if (statedTotal !== undefined && statedTotal !== null && statedTotal !== '' && (parsedStated === null || parsedStated < 0)) {
+      return NextResponse.json({ error: 'statedTotal は0以上の数値を指定してください' }, { status: 400 });
+    }
     const parsedDate = new Date(date);
     if (Number.isNaN(parsedDate.getTime())) {
       return NextResponse.json({ error: 'date の形式が不正です' }, { status: 400 });
@@ -143,7 +151,7 @@ export async function POST(request: NextRequest) {
           source: source || 'manual',
           needsReview: needsReview ?? false,
           imagePath: imagePath || null,
-          statedTotal: statedTotal !== undefined && statedTotal !== null ? parseFloat(statedTotal) : null,
+          statedTotal: parsedStated,
         },
         include: { category: true },
       });

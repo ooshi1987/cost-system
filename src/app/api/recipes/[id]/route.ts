@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuth } from '@/lib/auth';
+import { parsePositive } from '@/lib/inputNumbers';
 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -10,6 +11,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     const { id } = await params;
     const { quantity } = await request.json();
     if (quantity === undefined) return NextResponse.json({ error: 'quantity は必須です' }, { status: 400 });
+    const parsedQuantity = parsePositive(quantity);
+    if (parsedQuantity === null) return NextResponse.json({ error: '分量は0より大きい数値で入力してください' }, { status: 400 });
 
     const recipeItem = await prisma.recipeItem.findUnique({ where: { id }, include: { menuItem: true } });
     if (!recipeItem || recipeItem.menuItem.storeId !== auth.storeId) {
@@ -18,7 +21,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     const updated = await prisma.recipeItem.update({
       where: { id },
-      data: { quantity: parseFloat(quantity) },
+      data: { quantity: parsedQuantity },
       include: {
         ingredient: {
           include: {

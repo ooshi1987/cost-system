@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { getAuth, isOwner } from '@/lib/auth';
 import { japanDateKey } from '@/lib/deliveryAmounts';
 import { lockStoreForWrite } from '@/lib/storeWriteLock';
+import { isPaymentMethod, parseNumberInput } from '@/lib/inputNumbers';
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -45,6 +46,13 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         return NextResponse.json({ error: 'amount は0以上の数値を指定してください' }, { status: 400 });
       }
     }
+    if (method !== undefined && !isPaymentMethod(method)) {
+      return NextResponse.json({ error: 'method は cash / cashless / transfer / other のいずれかを指定してください' }, { status: 400 });
+    }
+    const parsedStated = statedTotal === undefined || statedTotal === null || statedTotal === '' ? null : parseNumberInput(statedTotal);
+    if (statedTotal !== undefined && statedTotal !== null && statedTotal !== '' && (parsedStated === null || parsedStated < 0)) {
+      return NextResponse.json({ error: 'statedTotal は0以上の数値を指定してください' }, { status: 400 });
+    }
     if (date !== undefined && (typeof date !== 'string' || !Number.isFinite(new Date(date).getTime()))) {
       return NextResponse.json({ error: 'date の形式が不正です' }, { status: 400 });
     }
@@ -81,7 +89,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         ...(memo !== undefined ? { memo: memo || null } : {}),
         ...(needsReview !== undefined ? { needsReview } : {}),
         ...(imagePath !== undefined ? { imagePath: imagePath || null } : {}),
-        ...(statedTotal !== undefined ? { statedTotal: statedTotal === null ? null : parseFloat(statedTotal) } : {}),
+        ...(statedTotal !== undefined ? { statedTotal: parsedStated } : {}),
       }, include: { category: true } });
       return { kind: 'saved' as const, updated };
     }, { maxWait: 15000, timeout: 30000 });

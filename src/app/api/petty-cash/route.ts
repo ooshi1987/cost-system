@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuth } from '@/lib/auth';
+import { parseNonNegative } from '@/lib/inputNumbers';
 import { getPettyCashBalance } from '@/lib/calculations';
 
 export async function GET(request: NextRequest) {
@@ -23,8 +24,8 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const { actualBalance, memo } = body;
-    const parsedActual = parseFloat(actualBalance);
-    if (Number.isNaN(parsedActual) || parsedActual < 0) {
+    const parsedActual = parseNonNegative(actualBalance);
+    if (parsedActual === null) {
       return NextResponse.json({ error: 'actualBalance は0以上の数値を指定してください' }, { status: 400 });
     }
 

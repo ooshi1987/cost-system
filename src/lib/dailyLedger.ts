@@ -8,6 +8,8 @@ const UNCLASSIFIED_KEY = '未分類';
 const SUPPLIES_CATEGORY = '消耗品費';
 const SUPPLIES_KEY = '消耗品';
 const UTILITY_KEY = '水道光熱費';
+// 固定列と同じ名前の取引先が個別列に入ると列が重複するため、個別列の候補から外す（固定列側に集計される）
+const RESERVED_KEYS = new Set([SUPPLIES_KEY, UTILITY_KEY, OTHER_KEY]);
 
 export const METHOD_LABELS: Record<string, string> = {
   cash: '現金',
@@ -88,6 +90,7 @@ export async function getDailyLedger(storeId: string, year: number, month: numbe
     vendorTotals.set(key, (vendorTotals.get(key) ?? 0) + t.amount);
   }
   const topVendors = [...vendorTotals.entries()]
+    .filter(([name]) => !RESERVED_KEYS.has(name))
     .sort((a, b) => b[1] - a[1])
     .slice(0, VENDOR_TOP_N)
     .map(([name]) => name);

@@ -142,11 +142,13 @@ export async function POST(request: NextRequest) {
         // 同日の伝票は実際の前後関係を判定できないため、既存単価を優先する。
         const isOlder = history.some((entry) => getDeliveryDocumentDate(entry.deliverySlip) >= documentDate) ||
           (existing?.priceSource === 'manual' && japanDateKey(existing.lastUpdated) >= documentDate);
+        // 0円の明細（おまけ・サンプル等）を「仕入連動の0円」にすると原価が実際より低く出るため、単価は更新しない。
+        const priced = item.totalPrice > 0;
         const data = { costPerUnit: item.totalPrice / item.quantity, type: item.type ?? 'food', priceSource: 'delivery' };
         let ingredientId: string;
         if (existing) {
           ingredientId = existing.id;
-          if (isOlder) {
+          if (isOlder || !priced) {
             priceNotUpdated.push(name);
           } else {
             const updated = await tx.ingredient.updateMany({
@@ -156,7 +158,7 @@ export async function POST(request: NextRequest) {
             if (updated.count === 0) priceNotUpdated.push(name);
           }
         } else {
-          const ingredient = await tx.ingredient.create({ data: { storeId, name, unit, ...data } });
+          const ingredient = await tx.ingredient.create({ data: { storeId, name, unit, ...data, ...(priced ? {} : { costPerUnit: 0, priceSource: 'unset' }) } });
           ingredientId = ingredient.id;
         }
         deliveryItems.push({ ingredientId, quantity: item.quantity, unit, totalPrice: item.totalPrice });

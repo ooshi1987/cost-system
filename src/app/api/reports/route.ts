@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuth } from '@/lib/auth';
+import { hasComputableCost, menuProfit } from '@/lib/menuCost';
 import { getDeliveryPurchaseTotal, getDeliveryDocumentDate, getJapanMonthWindows } from '@/lib/deliveryAmounts';
 
 export async function GET(request: NextRequest) {
@@ -34,25 +35,15 @@ export async function GET(request: NextRequest) {
     });
 
     const menuProfits = menuItems
-      .filter((item) => item.sellingPrice > 0 && item.recipeItems.length > 0)
-      .map((item) => {
-        const costPrice = item.recipeItems.reduce(
-          (sum, ri) => sum + ri.ingredient.costPerUnit * ri.quantity,
-          0
-        );
-        const profit = item.sellingPrice - costPrice;
-        const costRate = (costPrice / item.sellingPrice) * 100;
-        return {
-          id: item.id,
-          name: item.name,
-          category: item.category ?? 'その他',
-          sellingPrice: Math.round(item.sellingPrice),
-          costPrice: Math.round(costPrice * 10) / 10,
-          profit: Math.round(profit * 10) / 10,
-          costRate: Math.round(costRate * 10) / 10,
-        };
-      })
-      .sort((a, b) => b.costRate - a.costRate);
+      .filter(hasComputableCost)
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        category: item.category ?? 'その他',
+        sellingPrice: Math.round(item.sellingPrice),
+        ...menuProfit(item),
+      }))
+      .sort((a, b) => (b.costRate ?? 0) - (a.costRate ?? 0));
 
     return NextResponse.json({ monthlyData, menuProfits });
   } catch (error) {

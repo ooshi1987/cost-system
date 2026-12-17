@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuth, isOwner } from '@/lib/auth';
+import { parseNonNegative } from '@/lib/inputNumbers';
 import { getEffectivePlan } from '@/lib/stripe';
 
 export async function GET(request: NextRequest) {
@@ -33,6 +34,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'name, unit, costPerUnit は必須です' }, { status: 400 });
     }
 
+    const parsedCost = parseNonNegative(costPerUnit);
+    if (parsedCost === null) return NextResponse.json({ error: '単価は0以上の数値で入力してください' }, { status: 400 });
+
     // ── プラン制限チェック ──
     const tenant = await prisma.tenant.findUnique({ where: { id: auth.tenantId }, select: { plan: true, isInternal: true } });
     const plan = getEffectivePlan(tenant?.plan, tenant?.isInternal);
@@ -47,7 +51,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const parsedCost = parseFloat(costPerUnit);
     const ingredient = await prisma.ingredient.create({
       data: {
         storeId: auth.storeId,

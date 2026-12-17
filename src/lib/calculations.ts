@@ -28,13 +28,14 @@ export async function getPettyCashBalance(storeId: string): Promise<PettyCashBal
     select: { type: true, amount: true },
   });
 
-  const net = cashTransactions.reduce(
-    (sum, t) => sum + (t.type === 'sale' ? t.amount : -t.amount),
+  // 小数の金額（0.1+0.2 など）で浮動小数点の端数が残らないよう、銭（1/100円）の整数で集計する。
+  const netCents = cashTransactions.reduce(
+    (sum, t) => sum + Math.round(t.amount * 100) * (t.type === 'sale' ? 1 : -1),
     0
   );
 
   return {
-    bookBalance: baseBalance + net,
+    bookBalance: (Math.round(baseBalance * 100) + netCents) / 100,
     lastCountedAt: lastCount?.countedAt ?? null,
   };
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuth, TRIAL_LIMITS, isPaidPlan } from '@/lib/auth';
+import { averageCostRate, hasComputableCost, menuProfit } from '@/lib/menuCost';
 import { getDeliveryPurchaseTotal, getDeliveryDocumentDate, getJapanMonthWindows } from '@/lib/deliveryAmounts';
 
 export async function GET(request: NextRequest) {
@@ -32,24 +33,12 @@ export async function GET(request: NextRequest) {
     const foodCount = ingredientGroups.find((g) => g.type === 'food')?._count.id ?? 0;
     const seasoningCount = ingredientGroups.find((g) => g.type === 'seasoning')?._count.id ?? 0;
 
-    const itemsWithCost = menuItemsWithRecipes.filter((item) => item.sellingPrice > 0 && item.recipeItems.length > 0);
-    let avgCostRate: number | null = null;
-
-    const topCostItems: { name: string; costRate: number }[] = [];
-
-    if (itemsWithCost.length > 0) {
-      const itemCosts = itemsWithCost.map((item) => {
-        const cost = item.recipeItems.reduce((sum, ri) => sum + ri.ingredient.costPerUnit * ri.quantity, 0);
-        const costRate = Math.round((cost / item.sellingPrice) * 1000) / 10;
-        return { name: item.name, costRate };
-      });
-
-      const totalRate = itemCosts.reduce((acc, i) => acc + i.costRate, 0);
-      avgCostRate = Math.round(totalRate / itemCosts.length);
-
-      itemCosts.sort((a, b) => b.costRate - a.costRate);
-      topCostItems.push(...itemCosts.slice(0, 5));
-    }
+    const itemsWithCost = menuItemsWithRecipes.filter(hasComputableCost);
+    const avgCostRate = averageCostRate(itemsWithCost);
+    const topCostItems = itemsWithCost
+      .map((item) => ({ name: item.name, costRate: menuProfit(item).costRate ?? 0 }))
+      .sort((a, b) => b.costRate - a.costRate)
+      .slice(0, 5);
 
     const recipeCount = menuItemsWithRecipes.filter((item) => item.recipeItems.length > 0).length;
     const monthlyPurchaseTotal = deliverySlips

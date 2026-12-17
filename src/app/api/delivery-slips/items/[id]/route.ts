@@ -43,7 +43,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       const latestDate = latest ? getDeliveryDocumentDate(latest.deliverySlip) : null;
       // 同じ日付の別伝票は時刻が分からないため、登録順で新旧を決めない。
       const tied = candidates.filter((item) => getDeliveryDocumentDate(item.deliverySlip) === latestDate);
-      const canUpdatePrice = current.ingredient.priceSource === 'delivery' && tied.length === 1 && latest?.id === id;
+      const canUpdatePrice = totalPrice > 0 && current.ingredient.priceSource === 'delivery' && tied.length === 1 && latest?.id === id;
       const updated = canUpdatePrice ? await tx.ingredient.updateMany({
         where: { id: current.ingredientId, storeId, priceSource: 'delivery', lastUpdated: current.ingredient.lastUpdated },
         data: { costPerUnit: totalPrice / quantity },
