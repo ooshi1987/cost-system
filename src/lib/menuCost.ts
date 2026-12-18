@@ -4,8 +4,11 @@
 // レシピ明細は分量の単位（unit）を持てる。unit が空なら「食材の登録単位」で入れた分量として扱う（従来の明細）。
 // unit が登録単位と違えば、計算時に登録単位へ換算する（例: 1,000円/kg の食材を 150g → 150円）。
 // 換算できない明細（g と 個 など）は原価を出さない（null）。
+//
+// 税: 食材単価は税抜。販売価格は税込で保存し、原価率・利益は税抜の販売価格で計算する（src/lib/tax.ts）。
 
 import { convertQuantity } from './units';
+import { netSellingPrice } from './tax';
 
 export interface CostLine {
   quantity: number;
@@ -48,12 +51,18 @@ export function recipeCost(lines: readonly CostLine[]): number | null {
 }
 
 /**
- * 原価率（%）。販売価格が 0 以下・非数のときは null（0除算で Infinity/NaN を出さない）。
+ * 原価率（%）＝ 税抜原価 ÷ 税抜販売価格。sellingPrice は税込の販売価格を渡す（内部で税抜に直す）。
+ * 販売価格が 0 以下・非数のときは null（0除算で Infinity/NaN を出さない）。
  * 丸めはしない。表示側で round1 を使う。
  */
 export function costRatePercent(cost: number | null, sellingPrice: number): number | null {
   if (cost === null || !Number.isFinite(cost) || !Number.isFinite(sellingPrice) || sellingPrice <= 0) return null;
-  return (cost / sellingPrice) * 100;
+  return (cost / netSellingPrice(sellingPrice)) * 100;
+}
+
+/** 1皿の利益（円）＝ 税抜販売価格 − 税抜原価。sellingPrice は税込。 */
+export function profitPerDish(cost: number, sellingPrice: number): number {
+  return netSellingPrice(sellingPrice) - cost;
 }
 
 /** 単価が未設定（0円・未連動）の食材の数。原価が実際より低く見える原因になる。 */
@@ -72,14 +81,14 @@ export function hasComputableCost(menu: MenuLike): boolean {
   return menu.sellingPrice > 0 && menu.recipeItems.length > 0 && unconvertibleCount(menu.recipeItems) === 0;
 }
 
-/** メニュー別の原価・利益・原価率（レポート用。小数第1位に丸める） */
+/** メニュー別の原価・利益・原価率（レポート用。小数第1位に丸める。原価・利益は税抜） */
 export function menuProfit(menu: MenuLike) {
   const cost = recipeCost(menu.recipeItems);
   if (cost === null) return { costPrice: null, profit: null, costRate: null };
   const rate = costRatePercent(cost, menu.sellingPrice);
   return {
     costPrice: round1(cost),
-    profit: round1(menu.sellingPrice - cost),
+    profit: round1(profitPerDish(cost, menu.sellingPrice)),
     costRate: rate === null ? null : round1(rate),
   };
 }

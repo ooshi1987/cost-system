@@ -4,6 +4,8 @@ import { isNonNegativeAmount, isReceiptTaxBasis, readReceiptMetadata } from '@/l
 import { prisma } from '@/lib/prisma';
 import { lockStoreForWrite } from '@/lib/storeWriteLock';
 import { syncDeliveryExpense } from '@/lib/deliveryExpense';
+import { refreshPricesFromSlip } from '@/lib/deliveryPrice';
+import { resolveLineIncludesTax } from '@/lib/tax';
 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await getAuth(request);
@@ -25,9 +27,22 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       if (current.ocrRawData !== expectedRaw) return 'conflict';
       if (!readReceiptMetadata(current.ocrRawData)) return 'unsupported';
       const raw = JSON.parse(current.ocrRawData as string);
+      const previousBasis = raw.receipt?.taxBasis;
       raw.receipt = { ...raw.receipt, statedTotal, externalTax, taxBasis };
       await tx.deliverySlip.update({ where: { id }, data: { ocrRawData: JSON.stringify(raw) } });
       await syncDeliveryExpense(tx, storeId, id);
+      if (previousBasis !== taxBasis) {
+        // 税区分が変わったら明細の税込・税抜を合わせ、食材単価（税抜）を引き直す。
+        // 混在に変えた場合は、いまの区分を明細ごとの初期値として残す（明細の修正で個別に変える）。
+        const lines = await tx.deliveryItem.findMany({ where: { deliverySlipId: id }, select: { id: true, priceIncludesTax: true } });
+        for (const line of lines) {
+          const next = taxBasis === 'mixed'
+            ? (line.priceIncludesTax ?? resolveLineIncludesTax(previousBasis))
+            : resolveLineIncludesTax(taxBasis);
+          await tx.deliveryItem.update({ where: { id: line.id }, data: { priceIncludesTax: next } });
+        }
+        await refreshPricesFromSlip(tx, storeId, id);
+      }
       return 'saved';
     }, { maxWait: 15000, timeout: 30000 });
     if (result === 'missing') return NextResponse.json({ error: '伝票が見つかりません' }, { status: 404 });

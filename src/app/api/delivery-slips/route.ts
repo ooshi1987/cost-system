@@ -6,6 +6,7 @@ import { calculateReceiptAmounts, getDeliveryDocumentDate, japanDateKey, isNonNe
 import { lockStoreForWrite } from '@/lib/storeWriteLock';
 import { parseStorePhotoPath } from '@/lib/photoStorage';
 import { syncDeliveryExpense } from '@/lib/deliveryExpense';
+import { DEFAULT_PURCHASE_TAX_RATE, isTaxRate, netUnitCost, resolveLineIncludesTax } from '@/lib/tax';
 
 export async function GET(request: NextRequest) {
   try {
@@ -30,6 +31,10 @@ interface SaveItem {
   unit: string;
   totalPrice: number;
   type?: 'food' | 'seasoning';
+  /** 明細の税率 8 | 10（省略時 8） */
+  taxRate?: number;
+  /** 税抜・税込混在の伝票のみ: この明細の金額が税込か */
+  priceIncludesTax?: boolean;
 }
 
 class DeliverySaveError extends Error {}
@@ -66,15 +71,21 @@ export async function POST(request: NextRequest) {
       !isNonNegativeAmount(item.quantity) || item.quantity === 0 ||
       !isNonNegativeAmount(item.totalPrice) ||
       !Number.isFinite(item.totalPrice / item.quantity) ||
-      (item.type !== undefined && item.type !== 'food' && item.type !== 'seasoning')
+      (item.type !== undefined && item.type !== 'food' && item.type !== 'seasoning') ||
+      (item.taxRate !== undefined && !isTaxRate(item.taxRate)) ||
+      (item.priceIncludesTax !== undefined && typeof item.priceIncludesTax !== 'boolean')
     ))) {
-      return NextResponse.json({ error: '品名・数量・単位・金額を確認してください' }, { status: 400 });
+      return NextResponse.json({ error: '品名・数量・単位・金額・税率を確認してください' }, { status: 400 });
     }
     if (new Set(items.map((item) => item.name.trim())).size !== items.length) {
       return NextResponse.json({ error: '同じ食材が複数あります。数量と金額をまとめてから保存してください。' }, { status: 400 });
     }
 
-    if (receipt !== undefined) {
+    // 食材単価を税抜で出すため、税込合計・税区分のない伝票は受け付けない（税込か税抜か判断できない）。
+    if (!receipt) {
+      return NextResponse.json({ error: '税込合計・外税・明細の税区分を入れてください' }, { status: 400 });
+    }
+    {
       if (receipt && receipt.documentDate !== undefined && !isDocumentDate(receipt.documentDate)) {
         return NextResponse.json({ error: '伝票の日付を正しい年月日で指定してください' }, { status: 400 });
       }
@@ -85,6 +96,9 @@ export async function POST(request: NextRequest) {
       }
       if (calculateReceiptAmounts(items, receipt.statedTotal, receipt.externalTax).difference !== 0) {
         return NextResponse.json({ error: '明細合計＋外税が税込合計と一致しません' }, { status: 400 });
+      }
+      if (receipt.taxBasis === 'mixed' && items.some((item) => typeof item.priceIncludesTax !== 'boolean')) {
+        return NextResponse.json({ error: '税抜・税込混在の伝票は、明細ごとに税込か税抜かを選んでください' }, { status: 400 });
       }
     }
 
@@ -127,7 +141,7 @@ export async function POST(request: NextRequest) {
       }
       const deliveryItems = [];
       const priceNotUpdated: string[] = [];
-      const documentDate = receipt?.documentDate ?? japanDateKey();
+      const documentDate = receipt.documentDate ?? japanDateKey();
       for (const item of items) {
         const name = item.name.trim();
         const unit = item.unit.trim();
@@ -144,7 +158,12 @@ export async function POST(request: NextRequest) {
           (existing?.priceSource === 'manual' && japanDateKey(existing.lastUpdated) >= documentDate);
         // 0円の明細（おまけ・サンプル等）を「仕入連動の0円」にすると原価が実際より低く出るため、単価は更新しない。
         const priced = item.totalPrice > 0;
-        const data = { costPerUnit: item.totalPrice / item.quantity, type: item.type ?? 'food', priceSource: 'delivery' };
+        // 食材単価は税抜。税込明細は明細の税率で割り戻す（例: 税込108円・8% → 100円）。
+        const taxRate = isTaxRate(item.taxRate) ? item.taxRate : DEFAULT_PURCHASE_TAX_RATE;
+        const priceIncludesTax = resolveLineIncludesTax(receipt.taxBasis, item.priceIncludesTax);
+        const netCost = netUnitCost({ totalPrice: item.totalPrice, quantity: item.quantity, taxRate, priceIncludesTax });
+        if (netCost === null) throw new DeliverySaveError(`「${name}」の金額が税込か税抜か判断できません`);
+        const data = { costPerUnit: netCost, type: item.type ?? 'food', priceSource: 'delivery' };
         let ingredientId: string;
         if (existing) {
           ingredientId = existing.id;
@@ -161,7 +180,7 @@ export async function POST(request: NextRequest) {
           const ingredient = await tx.ingredient.create({ data: { storeId, name, unit, ...data, ...(priced ? {} : { costPerUnit: 0, priceSource: 'unset' }) } });
           ingredientId = ingredient.id;
         }
-        deliveryItems.push({ ingredientId, quantity: item.quantity, unit, totalPrice: item.totalPrice });
+        deliveryItems.push({ ingredientId, quantity: item.quantity, unit, totalPrice: item.totalPrice, taxRate, priceIncludesTax });
       }
       const deliverySlip = await tx.deliverySlip.create({
         data: {

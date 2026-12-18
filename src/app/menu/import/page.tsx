@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { convertQuantity } from '@/lib/units';
+import { costRatePercent } from '@/lib/menuCost';
 
 // ─── Types ───────────────────────────────────────────────
 
@@ -279,7 +280,7 @@ export default function RecipeBatchImportPage() {
               {cards.map((card, i) => {
                 const total = cardTotal(card);
                 const unlinked = cardUnlinkedCount(card);
-                const costRate = card.sellPrice && card.sellPrice > 0 ? (total / card.sellPrice) * 100 : null;
+                const costRate = card.sellPrice && card.sellPrice > 0 ? costRatePercent(total, card.sellPrice) : null;
                 const diff = card.statedTotalCost !== null ? total - card.statedTotalCost : null;
                 const needsConfirm = cardNeedsConfirm(card);
                 const cardResult = step === 'done' ? results.find((r) => r.index === i) : null;

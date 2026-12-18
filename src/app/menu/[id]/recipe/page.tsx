@@ -7,6 +7,7 @@ import UnverifiedCostNotice from '@/components/UnverifiedCostNotice';
 import { COST_DATA_VERIFIED } from '@/lib/costVerification';
 import { costRatePercent, lineCost as recipeLineCost, recipeCost } from '@/lib/menuCost';
 import { convertQuantity, selectableUnits } from '@/lib/units';
+import { netSellingPrice } from '@/lib/tax';
 
 // ─── Types ───────────────────────────────────────────────
 
@@ -234,7 +235,7 @@ export default function RecipePage() {
         {/* メニュー名・販売価格 */}
         <div className="mb-4">
           <h1 className="text-2xl font-bold">{menuItem.name}</h1>
-          <p className="text-gray-500 text-sm mt-0.5">販売価格: ¥{menuItem.sellingPrice.toLocaleString()}</p>
+          <p className="text-gray-500 text-sm mt-0.5">販売価格: ¥{menuItem.sellingPrice.toLocaleString()}（税込）<span className="text-xs text-gray-400 ml-1">原価率は税抜 ¥{Math.round(netSellingPrice(menuItem.sellingPrice)).toLocaleString()} で計算</span></p>
         </div>
 
         {/* 単位を換算できない明細（食材の単位を後から変えた場合など） */}
@@ -444,7 +445,7 @@ export default function RecipePage() {
               {/* 単価（手入力/未連動のみ編集可） */}
               <div>
                 <label className="block text-xs font-semibold mb-1 text-gray-600">
-                  単価（円/{editItem.ingredient.unit}）
+                  税抜単価（円/{editItem.ingredient.unit}）
                   {getLinkageStatus(editItem.ingredient) === 'linked' && (
                     <span className="ml-1 text-green-600 font-normal">仕入連動</span>
                   )}
@@ -497,7 +498,7 @@ function AddUnitHint({ qty, unit, ingredient }: { qty: string; unit: string | un
   if (converted === null) return null;
   return (
     <p className="text-xs text-gray-400 mt-1">
-      {qty}{unit} = {+converted.toPrecision(6)}{ingredient.unit}（単価 ¥{ingredient.costPerUnit.toFixed(2)}/{ingredient.unit} で計算）
+      {qty}{unit} = {+converted.toPrecision(6)}{ingredient.unit}（税抜単価 ¥{ingredient.costPerUnit.toFixed(2)}/{ingredient.unit} で計算）
     </p>
   );
 }

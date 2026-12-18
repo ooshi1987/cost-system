@@ -4,6 +4,7 @@ import { useState, useRef } from 'react';
 import Link from 'next/link';
 import { calculateReceiptAmounts, isNonNegativeAmount, isReceiptTaxBasis, isDocumentDate, TAX_BASIS_LABELS, type ReceiptTaxBasis } from '@/lib/deliveryAmounts';
 import { compressImage } from '@/lib/compressImage';
+import { DEFAULT_PURCHASE_TAX_RATE, isTaxRate, netUnitCost, resolveLineIncludesTax, type TaxRate } from '@/lib/tax';
 
 interface EditableItem {
   name: string;
@@ -11,8 +12,21 @@ interface EditableItem {
   unit: string;
   totalPrice: string;
   type: 'food' | 'seasoning';
+  /** 明細の税率（食品 8% / 酒類など 10%） */
+  taxRate: TaxRate;
+  /** 税抜・税込混在の伝票のみ使う: この明細の金額が税込か */
+  priceIncludesTax: boolean | null;
   needsReview?: boolean;
   sourceQuantity?: string | null;
+}
+
+/** 明細1行の税抜単価の表示（税込か判断できなければ '-'） */
+function netUnitPriceLabel(qtyText: string, priceText: string, taxRate: TaxRate, basis: ReceiptTaxBasis, lineIncludesTax: boolean | null): string {
+  const quantity = parseFloat(qtyText);
+  const totalPrice = parseFloat(priceText);
+  if (!(quantity > 0) || !Number.isFinite(totalPrice)) return '-';
+  const net = netUnitCost({ totalPrice, quantity, taxRate, priceIncludesTax: resolveLineIncludesTax(basis, lineIncludesTax) });
+  return net === null ? '-' : net.toFixed(2);
 }
 
 type PageState = 'capture' | 'processing' | 'reviewing' | 'saving' | 'saved';
@@ -50,7 +64,8 @@ export default function DeliveryPage() {
     isNonNegativeAmount(statedTotal) && isNonNegativeAmount(externalTax) &&
     editableItems.every((item) => item.name.trim() && item.unit.trim() &&
       isNonNegativeAmount(parseFloat(item.quantity)) && parseFloat(item.quantity) > 0 &&
-      isNonNegativeAmount(parseFloat(item.totalPrice)));
+      isNonNegativeAmount(parseFloat(item.totalPrice)) &&
+      (taxBasis !== 'mixed' || typeof item.priceIncludesTax === 'boolean'));
 
   // ── ファイル選択 ──
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -90,13 +105,15 @@ export default function DeliveryPage() {
       }
       const data = await response.json();
       setEditableItems(
-        data.items.map((item: { name: string; sourceQuantity?: string | null; quantity: number | null; unit: string; totalPrice: number; type?: 'food' | 'seasoning'; needsReview?: boolean }) => ({
+        data.items.map((item: { name: string; sourceQuantity?: string | null; quantity: number | null; unit: string; totalPrice: number; type?: 'food' | 'seasoning'; taxRate?: number | null; priceIncludesTax?: boolean | null; needsReview?: boolean }) => ({
           name: item.name,
           sourceQuantity: item.sourceQuantity,
           quantity: typeof item.quantity === 'number' ? String(item.quantity) : '',
           unit: item.unit,
           totalPrice: String(item.totalPrice),
           type: item.type ?? 'food',
+          taxRate: isTaxRate(item.taxRate) ? item.taxRate : DEFAULT_PURCHASE_TAX_RATE,
+          priceIncludesTax: typeof item.priceIncludesTax === 'boolean' ? item.priceIncludesTax : null,
           needsReview: item.needsReview ?? false,
         }))
       );
@@ -119,7 +136,7 @@ export default function DeliveryPage() {
 
   // ── 保存 ──
   const handleSave = async () => {
-    if (!canSave) { setError('伝票の日付・明細・税区分・外税を確認し、税込合計を一致させてください'); return; }
+    if (!canSave) { setError(taxBasis === 'mixed' && editableItems.some((item) => typeof item.priceIncludesTax !== 'boolean') ? '税抜・税込混在の伝票は、明細ごとに税込か税抜かを選んでください' : '伝票の日付・明細・税区分・外税を確認し、税込合計を一致させてください'); return; }
     const validItems = editableItems;
     setPageState('saving');
     setError(null);
@@ -139,6 +156,8 @@ export default function DeliveryPage() {
             unit: item.unit.trim() || '個',
             totalPrice: parseFloat(item.totalPrice),
             type: item.type,
+            taxRate: item.taxRate,
+            ...(taxBasis === 'mixed' && typeof item.priceIncludesTax === 'boolean' ? { priceIncludesTax: item.priceIncludesTax } : {}),
           })),
         }),
       });
@@ -364,8 +383,9 @@ export default function DeliveryPage() {
                   <input type="number" min="0" value={externalTax ?? ''} onChange={(e) => setExternalTax(e.target.value === '' ? null : Number(e.target.value))} disabled={pageState === 'saving'} placeholder="不明は空欄" style={{ width: '100%', padding: 8, border: '1px solid var(--line)', borderRadius: 9, background: 'var(--paper)', fontSize: 12 }} />
                 </label>
               </div>
-              <p style={{ fontSize: 10.5, color: 'var(--muted)', lineHeight: 1.6, margin: '7px 0 0' }}>明細金額・単価は原本のまま保存します。税抜明細には外税を加えて合計照合し、税込明細の内税は加算しません。</p>
-              {taxBasis === 'inclusive' && <p style={{ fontSize: 10.5, color: 'var(--warn)', margin: '6px 0 0' }}>この伝票の明細・食材単価は税込です。税抜への自動換算は行いません。外税欄は0円にしてください。</p>}
+              <p style={{ fontSize: 10.5, color: 'var(--muted)', lineHeight: 1.6, margin: '7px 0 0' }}>明細金額は原本のまま保存します。税抜明細には外税を加えて合計照合し、税込明細の内税は加算しません。食材単価は明細ごとの税率（食品8%・酒類など10%）で税抜にして登録します。</p>
+              {taxBasis === 'inclusive' && <p style={{ fontSize: 10.5, color: 'var(--warn)', margin: '6px 0 0' }}>この伝票の明細は税込です。食材単価は税率で割り戻して税抜にします。外税欄は0円にしてください。</p>}
+              {taxBasis === 'mixed' && <p style={{ fontSize: 10.5, color: 'var(--warn)', margin: '6px 0 0' }}>税抜・税込混在の伝票です。明細をタップして、行ごとに「税込」か「税抜」かを選んでください。</p>}
             </div>
 
             {/* 明細（タップで修正） */}
@@ -375,9 +395,8 @@ export default function DeliveryPage() {
 
               {editableItems.map((item, idx) => {
                 const isEditing = editingIdx === idx;
-                const qty = parseFloat(isEditing ? editDraft!.quantity : item.quantity);
-                const price = parseFloat(isEditing ? editDraft!.totalPrice : item.totalPrice);
-                const unitPrice = qty > 0 ? (price / qty).toFixed(2) : '-';
+                const shown = isEditing ? editDraft! : item;
+                const unitPrice = netUnitPriceLabel(shown.quantity, shown.totalPrice, shown.taxRate, taxBasis, shown.priceIncludesTax);
 
                 if (isEditing && editDraft) {
                   return (
@@ -448,7 +467,22 @@ export default function DeliveryPage() {
                           />
                         </label>
                       </div>
-                      <div style={{ textAlign: 'right', fontSize: 10.5, color: 'var(--muted)', marginBottom: 8 }}>単価 ¥{unitPrice}</div>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 11, color: 'var(--muted)' }}>税率</span>
+                        {([8, 10] as const).map((rate) => (
+                          <button key={rate} type="button" onClick={() => setEditDraft({ ...editDraft, taxRate: rate })}
+                            style={{ padding: '4px 10px', borderRadius: 8, fontSize: 12, fontWeight: 700, border: '1px solid', borderColor: editDraft.taxRate === rate ? 'var(--accent)' : 'var(--line)', background: editDraft.taxRate === rate ? 'var(--accent)' : 'var(--paper)', color: editDraft.taxRate === rate ? '#fff' : 'var(--muted)' }}>
+                            {rate}%{rate === 8 ? '（食品）' : '（酒類など）'}
+                          </button>
+                        ))}
+                        {taxBasis === 'mixed' && ([true, false] as const).map((inc) => (
+                          <button key={String(inc)} type="button" onClick={() => setEditDraft({ ...editDraft, priceIncludesTax: inc })}
+                            style={{ padding: '4px 10px', borderRadius: 8, fontSize: 12, fontWeight: 700, border: '1px solid', borderColor: editDraft.priceIncludesTax === inc ? 'var(--accent-2)' : 'var(--line)', background: editDraft.priceIncludesTax === inc ? 'var(--accent-2)' : 'var(--paper)', color: editDraft.priceIncludesTax === inc ? '#fff' : 'var(--muted)' }}>
+                            {inc ? '税込' : '税抜'}
+                          </button>
+                        ))}
+                      </div>
+                      <div style={{ textAlign: 'right', fontSize: 10.5, color: 'var(--muted)', marginBottom: 8 }}>税抜単価 ¥{unitPrice}</div>
 
                       <div style={{ display: 'flex', gap: 8 }}>
                         <button onClick={saveEdit} style={{ flex: 1, background: 'var(--accent)', color: '#fff', padding: '7px 0', borderRadius: 8, fontWeight: 700, fontSize: 12, border: 'none' }}>保存</button>
@@ -488,8 +522,8 @@ export default function DeliveryPage() {
                       </span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', paddingLeft: 2 }}>
-                      <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>{item.quantity} {item.unit}</span>
-                      <span style={{ fontSize: 10, color: 'var(--muted)' }}>単価 ¥{unitPrice}</span>
+                      <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>{item.quantity} {item.unit}・{item.taxRate}%{taxBasis === 'mixed' ? (item.priceIncludesTax === null ? '・税込/税抜を選択' : item.priceIncludesTax ? '・税込' : '・税抜') : ''}</span>
+                      <span style={{ fontSize: 10, color: 'var(--muted)' }}>税抜単価 ¥{unitPrice}</span>
                     </div>
                     {item.sourceQuantity && <div style={{ fontSize: 10, color: 'var(--muted)' }}>AIが読み取った数量表記: {item.sourceQuantity}</div>}
                   </button>
@@ -497,7 +531,7 @@ export default function DeliveryPage() {
               })}
 
               <button type="button" disabled={editingIdx !== null || pageState === 'saving'} onClick={() => {
-                const draft: EditableItem = { name: '', quantity: '', unit: '', totalPrice: '', type: 'food', needsReview: true };
+                const draft: EditableItem = { name: '', quantity: '', unit: '', totalPrice: '', type: 'food', taxRate: DEFAULT_PURCHASE_TAX_RATE, priceIncludesTax: null, needsReview: true };
                 setEditableItems((prev) => [...prev, draft]);
                 setEditingIdx(editableItems.length);
                 setEditDraft(draft);

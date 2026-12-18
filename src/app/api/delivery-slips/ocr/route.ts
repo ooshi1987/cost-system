@@ -6,6 +6,7 @@ import { consumeAiQuota } from '@/lib/aiUsage';
 import { savePhoto } from '@/lib/photoStorage';
 import { isNonNegativeAmount, isReceiptTaxBasis, isDocumentDate, type ReceiptTaxBasis } from '@/lib/deliveryAmounts';
 import { parsePrintedQuantity } from '@/lib/receiptQuantity';
+import { isTaxRate } from '@/lib/tax';
 
 interface OCRResult {
   documentDate?: string | null;
@@ -20,6 +21,8 @@ interface OCRResult {
     unit: string;
     totalPrice: number;
     type: 'food' | 'seasoning';
+    taxRate?: number | null;
+    priceIncludesTax?: boolean | null;
     needsReview?: boolean;
   }>;
 }
@@ -85,6 +88,8 @@ export async function POST(request: NextRequest) {
 - quantity と unit は sourceQuantity と同じ数値と単位をそのまま返す。単位を換算・正規化しない。例えば原本が「2 kg」なら quantity は 2、unit は "kg" とし、「2000 g」に変えない。
 - 合計金額（円、数値のみ）
 - 種別（"food" または "seasoning"）
+- taxRate（その明細の消費税率。8 または 10。「※」「＊」「軽」などの軽減税率マークや税率別の内訳から判断する。酒類・みりん・料理酒・レジ袋・資材は 10、食品は 8。判断できなければ null）
+- priceIncludesTax（taxBasis が "mixed" のときだけ、その明細の金額が税込なら true、税抜なら false。それ以外の伝票や不明なら null）
 - needsReview（読み取りに自信が無い行は true。文字がかすれている・数量や単価の計算が合わない・手書きで判読しづらい等の場合に true にする）
 
 種別の判定基準:
@@ -99,9 +104,9 @@ export async function POST(request: NextRequest) {
   "externalTax": null,
   "taxBasis": "unknown",
   "items": [
-    {"ingredientName": "鶏もも肉", "sourceQuantity": "2 kg", "quantity": 2, "unit": "kg", "totalPrice": 1000, "type": "food", "needsReview": false},
-    {"ingredientName": "長ネギ", "sourceQuantity": "2 本", "quantity": 2, "unit": "本", "totalPrice": 718, "type": "food", "needsReview": false},
-    {"ingredientName": "醤油", "sourceQuantity": "1 本", "quantity": 1, "unit": "本", "totalPrice": 298, "type": "seasoning", "needsReview": true}
+    {"ingredientName": "鶏もも肉", "sourceQuantity": "2 kg", "quantity": 2, "unit": "kg", "totalPrice": 1000, "type": "food", "taxRate": 8, "priceIncludesTax": null, "needsReview": false},
+    {"ingredientName": "長ネギ", "sourceQuantity": "2 本", "quantity": 2, "unit": "本", "totalPrice": 718, "type": "food", "taxRate": 8, "priceIncludesTax": null, "needsReview": false},
+    {"ingredientName": "料理酒", "sourceQuantity": "1 本", "quantity": 1, "unit": "本", "totalPrice": 298, "type": "seasoning", "taxRate": 10, "priceIncludesTax": null, "needsReview": true}
   ]
 }
 
@@ -155,6 +160,8 @@ export async function POST(request: NextRequest) {
           unit: printed?.unit ?? '',
           totalPrice: item.totalPrice,
           type: item.type === 'seasoning' ? 'seasoning' : 'food',
+          taxRate: isTaxRate(item.taxRate) ? item.taxRate : null,
+          priceIncludesTax: typeof item.priceIncludesTax === 'boolean' ? item.priceIncludesTax : null,
           needsReview: item.needsReview !== false || !printed || item.quantity !== printed.quantity || item.unit !== printed.unit,
         };
       }),

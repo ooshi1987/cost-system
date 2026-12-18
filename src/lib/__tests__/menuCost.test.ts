@@ -42,8 +42,8 @@ describe('単位換算つきの原価', () => {
     expect(unconvertibleCount([bad, { quantity: 150, unit: 'g', ingredient: kgIng }])).toBe(1);
   });
   it('換算できない明細のあるメニューは原価率の集計から外す', () => {
-    const ok = { name: 'a', sellingPrice: 500, recipeItems: [{ quantity: 150, unit: 'g', ingredient: kgIng }] };
-    const bad = { name: 'b', sellingPrice: 500, recipeItems: [{ quantity: 1, unit: '個', ingredient: kgIng }] };
+    const ok = { name: 'a', sellingPrice: 550, recipeItems: [{ quantity: 150, unit: 'g', ingredient: kgIng }] };
+    const bad = { name: 'b', sellingPrice: 550, recipeItems: [{ quantity: 1, unit: '個', ingredient: kgIng }] };
     expect(hasComputableCost(ok)).toBe(true);
     expect(hasComputableCost(bad)).toBe(false);
     expect(menuProfit(ok)).toEqual({ costPrice: 150, profit: 350, costRate: 30 });
@@ -52,7 +52,7 @@ describe('単位換算つきの原価', () => {
   });
   it('複数の単位が混ざったメニュー', () => {
     const menu = {
-      name: '唐揚げ', sellingPrice: 600, recipeItems: [
+      name: '唐揚げ', sellingPrice: 660, recipeItems: [
         { quantity: 150, unit: 'g', ingredient: kgIng },     // 150円
         { quantity: 2, unit: '大さじ', ingredient: mlIng },  // 12円
         { quantity: 1, unit: '個', ingredient: { costPerUnit: 30, unit: '個' } }, // 30円
@@ -64,7 +64,9 @@ describe('単位換算つきの原価', () => {
 });
 
 describe('costRatePercent（原価率）', () => {
-  it('通常', () => expect(costRatePercent(300, 1000)).toBe(30));
+  // 販売価格は税込で渡し、税抜（÷1.1）で割る
+  it('通常（税込1,100円 → 税抜1,000円、原価300円で30%）', () => expect(costRatePercent(300, 1100)).toBeCloseTo(30, 10));
+  it('税込価格のまま割らない（300 ÷ 1,000 税込 は 33%）', () => expect(costRatePercent(300, 1000)).toBeCloseTo(33, 0));
   it('原価 null（換算できない）は null', () => expect(costRatePercent(null, 1000)).toBeNull());
   it('販売価格0・負・NaNは null（Infinity/NaNを出さない）', () => {
     expect(costRatePercent(300, 0)).toBeNull();
@@ -73,7 +75,7 @@ describe('costRatePercent（原価率）', () => {
     expect(costRatePercent(NaN, 1000)).toBeNull();
   });
   it('原価0は0%', () => expect(costRatePercent(0, 1000)).toBe(0));
-  it('100%超もそのまま返す（検知用）', () => expect(costRatePercent(1500, 1000)).toBe(150));
+  it('100%超もそのまま返す（検知用）', () => expect(costRatePercent(1500, 1100)).toBeCloseTo(150, 10));
 });
 
 describe('端数処理', () => {
@@ -82,8 +84,8 @@ describe('端数処理', () => {
     expect(round1(33.35)).toBe(33.4);
     expect(round1(0)).toBe(0);
   });
-  it('menuProfit: 1000円/原価333.333 → 原価33.3% 利益666.7', () => {
-    const p = menuProfit({ name: 'a', sellingPrice: 1000, recipeItems: [line(1000 / 3, 1)] });
+  it('menuProfit: 税込1100円/原価333.333 → 原価33.3% 利益666.7', () => {
+    const p = menuProfit({ name: 'a', sellingPrice: 1100, recipeItems: [line(1000 / 3, 1)] });
     expect(p).toEqual({ costPrice: 333.3, profit: 666.7, costRate: 33.3 });
   });
   it('menuProfit: 販売価格0は costRate null', () => {
@@ -94,10 +96,11 @@ describe('端数処理', () => {
 describe('averageCostRate', () => {
   const m = (price: number, cost: number, n = 1) => ({ name: 'x', sellingPrice: price, recipeItems: n ? [line(cost, 1)] : [] });
   it('対象なしは null', () => expect(averageCostRate([])).toBeNull());
+  // 販売価格は税込（税込1,100円 = 税抜1,000円）
   it('レシピ無し・価格0のメニューは平均に入れない', () => {
-    expect(averageCostRate([m(1000, 300), m(1000, 0, 0), m(0, 100)])).toBe(30);
+    expect(averageCostRate([m(1100, 300), m(1100, 0, 0), m(0, 100)])).toBe(30);
   });
-  it('整数に丸める', () => expect(averageCostRate([m(1000, 300), m(1000, 305)])).toBe(30)); // 30.0,30.5→30.25→30
+  it('整数に丸める', () => expect(averageCostRate([m(1100, 300), m(1100, 305)])).toBe(30)); // 30.0,30.5→30.25→30
 });
 
 describe('unpricedCount（単価未設定）', () => {

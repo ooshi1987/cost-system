@@ -366,7 +366,7 @@ export default function MenuClient({ initialMenuItems, initialCategoryOrder, tar
           <form onSubmit={handleSubmit}>
             <div className="flex flex-col sm:flex-row gap-2">
               <input type="text" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} placeholder="商品名" className="flex-1 border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400" required />
-              <input type="number" value={formData.sellingPrice} onChange={(e) => setFormData({ ...formData, sellingPrice: e.target.value })} placeholder="販売価格（円）" className="w-full sm:w-36 border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400" required />
+              <input type="number" value={formData.sellingPrice} onChange={(e) => setFormData({ ...formData, sellingPrice: e.target.value })} placeholder="販売価格（円・税込）" className="w-full sm:w-36 border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400" required />
               <input type="text" value={formData.category} onChange={(e) => setFormData({ ...formData, category: e.target.value })} placeholder="カテゴリー（任意）" className="w-full sm:w-36 border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400" />
               <button type="submit" disabled={submitting} className="bg-amber-500 text-white px-5 py-2 rounded-lg text-sm font-semibold hover:bg-amber-600 disabled:bg-gray-400 whitespace-nowrap">{submitting ? '登録中…' : '登録する'}</button>
             </div>

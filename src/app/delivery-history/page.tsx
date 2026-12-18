@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { calculateReceiptAmounts, readReceiptMetadata, getDeliveryDocumentDate, TAX_BASIS_LABELS, type ReceiptTaxBasis } from '@/lib/deliveryAmounts';
+import { DEFAULT_PURCHASE_TAX_RATE, isTaxRate, netUnitCost, resolveLineIncludesTax, type TaxRate } from '@/lib/tax';
 
 interface DeliveryItem {
   id: string;
@@ -12,6 +13,14 @@ interface DeliveryItem {
   quantity: number;
   unit: string;
   totalPrice: number;
+  taxRate?: number | null;
+  priceIncludesTax?: boolean | null;
+}
+
+/** 税抜単価の表示。記録前の過去分は伝票の税区分と 8% で補う。判断できなければ '-' */
+function netUnitPriceText(quantity: number, totalPrice: number, taxRate: number | null | undefined, lineIncludesTax: boolean | null | undefined, basis: ReceiptTaxBasis | null): string {
+  const net = netUnitCost({ totalPrice, quantity, taxRate, priceIncludesTax: lineIncludesTax ?? resolveLineIncludesTax(basis) });
+  return net === null ? '-' : net.toFixed(2);
 }
 
 interface DeliverySlip {
@@ -26,8 +35,12 @@ interface DeliverySlip {
 
 interface EditState {
   itemId: string;
+  /** 伝票の税区分（混在なら明細ごとに税込・税抜を選べる） */
+  slipBasis: ReceiptTaxBasis | null;
   quantity: string;
   totalPrice: string;
+  taxRate: TaxRate;
+  priceIncludesTax: boolean | null;
   expectedQuantity: number;
   expectedTotalPrice: number;
 }
@@ -77,11 +90,14 @@ export default function DeliveryHistoryPage() {
     }
   };
 
-  const startEdit = (item: DeliveryItem) => {
+  const startEdit = (item: DeliveryItem, slipBasis: ReceiptTaxBasis | null) => {
     setEditState({
+      slipBasis,
       itemId: item.id,
       quantity: item.quantity.toString(),
       totalPrice: item.totalPrice.toString(),
+      taxRate: isTaxRate(item.taxRate) ? item.taxRate : DEFAULT_PURCHASE_TAX_RATE,
+      priceIncludesTax: item.priceIncludesTax ?? null,
       expectedQuantity: item.quantity,
       expectedTotalPrice: item.totalPrice,
     });
@@ -112,6 +128,8 @@ export default function DeliveryHistoryPage() {
       raw.receipt = { ...raw.receipt, statedTotal, externalTax, taxBasis: receiptEdit.taxBasis };
       setDeliverySlips((previous) => previous.map((slip) => slip.id === receiptEdit.slipId ? { ...slip, ocrRawData: JSON.stringify(raw) } : slip));
       setReceiptEdit(null);
+      // 税区分を変えると明細の税込・税抜と食材単価（税抜）が変わるので読み直す
+      await fetchDeliverySlips();
     } catch (error) {
       setReceiptError(error instanceof Error ? error.message : '更新できませんでした');
     } finally {
@@ -137,7 +155,11 @@ export default function DeliveryHistoryPage() {
         {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ quantity: qty, totalPrice: price, expectedQuantity: editState.expectedQuantity, expectedTotalPrice: editState.expectedTotalPrice }),
+          body: JSON.stringify({
+            quantity: qty, totalPrice: price, expectedQuantity: editState.expectedQuantity, expectedTotalPrice: editState.expectedTotalPrice,
+            taxRate: editState.taxRate,
+            ...(editState.slipBasis === 'mixed' && typeof editState.priceIncludesTax === 'boolean' ? { priceIncludesTax: editState.priceIncludesTax } : {}),
+          }),
         }
       );
 
@@ -154,7 +176,7 @@ export default function DeliveryHistoryPage() {
           ...slip,
           deliveryItems: slip.deliveryItems.map((item) =>
             item.id === editState.itemId
-              ? { ...item, quantity: qty, totalPrice: price }
+              ? { ...item, quantity: qty, totalPrice: price, taxRate: editState.taxRate, ...(editState.slipBasis === 'mixed' ? { priceIncludesTax: editState.priceIncludesTax } : {}) }
               : item
           ),
         }))
@@ -264,7 +286,8 @@ export default function DeliveryHistoryPage() {
                         <th className="px-3 py-2 text-left">単位</th>
                         <th className="px-3 py-2 text-right">合計金額</th>
                         {/* 単価はPCのみ表示 */}
-                        <th className="px-3 py-2 text-right hidden sm:table-cell">単価</th>
+                        <th className="px-3 py-2 text-center">税率</th>
+                        <th className="px-3 py-2 text-right hidden sm:table-cell">税抜単価</th>
                         <th className="px-3 py-2 text-center w-20">修正</th>
                       </tr>
                     </thead>
@@ -272,8 +295,7 @@ export default function DeliveryHistoryPage() {
                       {slip.deliveryItems.map((item) => {
                         const isEditing = editState?.itemId === item.id;
                         const isSaved = savedItemId === item.id;
-                        const unitPrice = item.quantity > 0
-                          ? (item.totalPrice / item.quantity).toFixed(2) : '-';
+                        const unitPrice = netUnitPriceText(item.quantity, item.totalPrice, item.taxRate, item.priceIncludesTax, receipt?.taxBasis ?? null);
 
                         return (
                           <tr key={item.id}
@@ -310,13 +332,36 @@ export default function DeliveryHistoryPage() {
                               )}
                             </td>
 
-                            {/* 単価（PCのみ） */}
+                            {/* 税率（混在伝票は税込・税抜も） */}
+                            <td className="px-3 py-3 text-center text-xs text-gray-500">
+                              {isEditing ? (
+                                <div className="flex flex-col gap-1 items-center">
+                                  <select aria-label="税率" value={editState.taxRate} onChange={(e) => setEditState({ ...editState, taxRate: Number(e.target.value) === 10 ? 10 : 8 })}
+                                    className="border border-yellow-400 rounded-lg px-1 py-1 text-xs">
+                                    <option value={8}>8%（食品）</option>
+                                    <option value={10}>10%（酒類など）</option>
+                                  </select>
+                                  {editState.slipBasis === 'mixed' && (
+                                    <select aria-label="税込・税抜" value={editState.priceIncludesTax === null ? '' : editState.priceIncludesTax ? 'in' : 'ex'}
+                                      onChange={(e) => setEditState({ ...editState, priceIncludesTax: e.target.value === '' ? null : e.target.value === 'in' })}
+                                      className="border border-yellow-400 rounded-lg px-1 py-1 text-xs">
+                                      <option value="">税込/税抜を選択</option>
+                                      <option value="in">税込</option>
+                                      <option value="ex">税抜</option>
+                                    </select>
+                                  )}
+                                </div>
+                              ) : (
+                                <>{isTaxRate(item.taxRate) ? `${item.taxRate}%` : '8%（未記録）'}{receipt?.taxBasis === 'mixed' ? (item.priceIncludesTax === true ? '・税込' : item.priceIncludesTax === false ? '・税抜' : '') : ''}</>
+                              )}
+                            </td>
+
+                            {/* 税抜単価（PCのみ） */}
                             <td className="px-3 py-3 text-right text-gray-400 hidden sm:table-cell">
                               {isEditing ? (
                                 <span className="text-yellow-600 text-xs">
-                                  ¥{editState.quantity && editState.totalPrice
-                                    ? (parseFloat(editState.totalPrice) / parseFloat(editState.quantity)).toFixed(2)
-                                    : '-'}
+                                  ¥{netUnitPriceText(parseFloat(editState.quantity), parseFloat(editState.totalPrice), editState.taxRate,
+                                    editState.slipBasis === 'mixed' ? editState.priceIncludesTax : item.priceIncludesTax, editState.slipBasis)}
                                 </span>
                               ) : `¥${unitPrice}`}
                             </td>
@@ -337,7 +382,7 @@ export default function DeliveryHistoryPage() {
                               ) : isSaved ? (
                                 <span className="text-green-600 text-xs font-semibold">✓</span>
                               ) : (
-                                <button onClick={() => startEdit(item)} disabled={editState !== null}
+                                <button onClick={() => startEdit(item, receipt?.taxBasis ?? null)} disabled={editState !== null}
                                   className="text-gray-300 hover:text-amber-500 disabled:opacity-20 disabled:cursor-not-allowed transition-colors p-1"
                                   title="修正する">
                                   ✏️

@@ -30,7 +30,7 @@ r = await api('GET', '/api/me'); eq('0.2 ログイン状態で /api/me', r.statu
 // ── 1. 食材・メニュー・レシピ（ダミー） ─────────
 const ing = async (b) => (await api('POST', '/api/ingredients', b)).json;
 const salt = await ing({ name: 'ダミー塩', unit: 'g', costPerUnit: 0.5, type: 'seasoning' });
-const menu = (await api('POST', '/api/menu-items', { name: 'ダミー唐揚げ', sellingPrice: 600, category: 'ダミー' })).json;
+const menu = (await api('POST', '/api/menu-items', { name: 'ダミー唐揚げ', sellingPrice: 660, category: 'ダミー' })).json;
 eq('1.1 食材・メニューを作れる', !!(salt?.id && menu?.id), true);
 
 // ── 2. 仕入伝票（税抜明細＋外税） ─────────────
@@ -163,7 +163,7 @@ const rec = (qty) => api('POST', '/api/recipes', { menuItemId: menu.id, ingredie
 r = await rec('0.15'); eq('6.1 レシピ追加（鶏もも 0.15kg）', r.status, 201);
 const rep = (await api('GET', '/api/reports')).json;
 const mp = rep.menuProfits.find((m) => m.name === 'ダミー唐揚げ');
-eq('6.2 原価＝500円/kg×0.15kg＝75円、原価率12.5%', [mp?.costPrice, mp?.costRate], [75, 12.5]);
+eq('6.2 原価＝500円/kg×0.15kg＝75円、原価率12.5%（販売660円は税込→税抜600円で計算）', [mp?.costPrice, mp?.costRate], [75, 12.5]);
 const stats2 = (await api('GET', '/api/dashboard/stats')).json;
 eq('6.3 ダッシュボード平均原価率（13に丸め）', stats2.avgCostRate, 13);
 r = await api('POST', '/api/recipes', { menuItemId: menu.id, ingredientId: salt.id, quantity: '' });
@@ -181,14 +181,14 @@ r = await api('POST', '/api/recipes', { menuItemId: menu.id, ingredientId: salt.
 check('6.6 分量が数字でない場合も500にならない', r.status === 400, `status=${r.status}`);
 
 // 単位換算: 鶏もも は伝票の kg で登録（500円/kg）。レシピは g で入れても kg に換算して計算する
-r = await api('POST', '/api/menu-items', { name: 'ダミー換算', sellingPrice: 500 });
+r = await api('POST', '/api/menu-items', { name: 'ダミー換算', sellingPrice: 550 });
 eq('6.7 換算確認用メニュー作成', r.status, 201);
 const convMenu = r.json;
 r = await api('POST', '/api/recipes', { menuItemId: convMenu.id, ingredientId: chicken.id, quantity: 150, unit: 'グラム' });
 eq('6.8 鶏もも 150g（グラム表記）を追加でき、単位は g で保存', [r.status, r.json?.unit], [201, 'g']);
 const convRecId = r.json?.id;
 let convMp = (await api('GET', '/api/reports')).json.menuProfits.find((m) => m.name === 'ダミー換算');
-eq('6.9 150g は 0.15kg に換算: 原価75円・原価率15%（150kg＝75,000円にならない）', [convMp?.costPrice, convMp?.costRate], [75, 15]);
+eq('6.9 150g は 0.15kg に換算: 原価75円・原価率15%（税込550円＝税抜500円）（150kg＝75,000円にならない）', [convMp?.costPrice, convMp?.costRate], [75, 15]);
 r = await api('POST', '/api/recipes', { menuItemId: menu.id, ingredientId: chicken.id, quantity: 1, unit: '個' });
 check('6.10 kg の食材に「個」は換算できないので拒否(400)', r.status === 400, `status=${r.status}`);
 r = await api('PUT', `/api/recipes/${convRecId}`, { quantity: 0.15, unit: 'kg' });
@@ -237,6 +237,57 @@ eq('8.7 他店の伝票明細は更新できない(404)', r.status, 404);
 r = await api('POST', '/api/recipes', { menuItemId: menu.id, ingredientId: salt.id, quantity: 1 });
 eq('8.8 他店のメニュー・食材ではレシピを作れない(404)', r.status, 404);
 cookie = mine;
+
+// ── 9. 税抜でそろえる（明細の税率・税込明細の割り戻し） ──
+const near = (x) => (typeof x === 'number' ? Math.round(x * 100) / 100 : x);
+const ingBy = async (name) => (await api('GET', '/api/ingredients')).json.find((i) => i.name === name);
+r = await api('POST', '/api/delivery-slips', slipBody({
+  items: [
+    { name: 'ダミー豚バラ', quantity: 1, unit: 'kg', totalPrice: 1080, type: 'food', taxRate: 8 },
+    { name: 'ダミー料理酒', quantity: 1, unit: '本', totalPrice: 1100, type: 'food', taxRate: 10 },
+  ],
+  receipt: { statedTotal: 2180, externalTax: 0, taxBasis: 'inclusive', documentDate: D0 },
+}));
+eq('9.1 税込明細の伝票（8%と10%の行）を保存できる', [r.status, r.json?.success], [200, true]);
+eq('9.2 税込1,080円・8% → 食材単価は税抜1,000円/kg', near((await ingBy('ダミー豚バラ'))?.costPerUnit), 1000);
+eq('9.3 税込1,100円・10%（料理酒） → 税抜1,000円/本', near((await ingBy('ダミー料理酒'))?.costPerUnit), 1000);
+const slipsNow = (await api('GET', '/api/delivery-slips')).json;
+const porkLine = slipsNow.flatMap((s) => s.deliveryItems ?? []).find((i) => i.ingredient?.name === 'ダミー豚バラ' || i.name === 'ダミー豚バラ');
+eq('9.4 明細に税率8%・税込が記録される', [porkLine?.taxRate, porkLine?.priceIncludesTax], [8, true]);
+r = await api('POST', '/api/delivery-slips', slipBody({
+  items: [{ name: 'ダミー生姜', quantity: 1, unit: '個', totalPrice: 200 }, { name: 'ダミー醤油', quantity: 1, unit: '本', totalPrice: 540 }],
+  receipt: { statedTotal: 756, externalTax: 16, taxBasis: 'mixed', documentDate: D0 },
+}));
+eq('9.5 税抜・税込混在で明細ごとの区分が無い伝票は拒否(400)', r.status, 400);
+r = await api('POST', '/api/delivery-slips', slipBody({
+  items: [
+    { name: 'ダミー生姜', quantity: 1, unit: '個', totalPrice: 200, taxRate: 8, priceIncludesTax: false },
+    { name: 'ダミー醤油', quantity: 1, unit: '本', totalPrice: 540, taxRate: 8, priceIncludesTax: true },
+  ],
+  receipt: { statedTotal: 756, externalTax: 16, taxBasis: 'mixed', documentDate: D0 },
+}));
+eq('9.6 混在伝票は明細ごとに区分を付ければ保存できる', [r.status, r.json?.success], [200, true]);
+eq('9.7 混在: 税抜200円はそのまま、税込540円は税抜500円', [near((await ingBy('ダミー生姜'))?.costPerUnit), near((await ingBy('ダミー醤油'))?.costPerUnit)], [200, 500]);
+r = await api('POST', '/api/delivery-slips', slipBody({ items: [{ name: 'ダミー牛すじ', quantity: 1, unit: 'kg', totalPrice: 1000, taxRate: 7 }], receipt: { statedTotal: 1080, externalTax: 80, taxBasis: 'exclusive', documentDate: D0 } }));
+eq('9.8 税率が8%・10%以外は拒否(400)', r.status, 400);
+r = await api('POST', '/api/delivery-slips', { vendor: 'ダミー商店', submissionId: uuid(), items: [{ name: 'ダミー牛すじ', quantity: 1, unit: 'kg', totalPrice: 1000 }] });
+eq('9.9 税込合計・税区分の無い伝票は拒否(400)', r.status, 400);
+r = await api('POST', '/api/delivery-slips', slipBody({ items: [{ name: 'ダミー牛すじ', quantity: 1, unit: 'kg', totalPrice: 1080, taxRate: 8 }], receipt: { statedTotal: 1166, externalTax: 86, taxBasis: 'exclusive', documentDate: D0 } }));
+const sujiSlipId = r.json?.deliverySlipId;
+eq('9.10 税抜明細として保存すると牛すじは1,080円/kg', [r.status, near((await ingBy('ダミー牛すじ'))?.costPerUnit)], [200, 1080]);
+const sujiSlip = (await api('GET', '/api/delivery-slips')).json.find((s) => s.id === sujiSlipId);
+r = await api('PUT', `/api/delivery-slips/${sujiSlipId}`, { statedTotal: 1080, externalTax: 0, taxBasis: 'inclusive', expectedRaw: sujiSlip?.ocrRawData, confirmed: true });
+eq('9.11 税区分を「税込明細」に直すと食材単価も税抜1,000円/kgに引き直す', [r.status, near((await ingBy('ダミー牛すじ'))?.costPerUnit)], [200, 1000]);
+const sujiLine = (await api('GET', '/api/delivery-slips')).json.find((s) => s.id === sujiSlipId)?.deliveryItems?.[0];
+r = await api('PUT', `/api/delivery-slips/items/${sujiLine?.id}`, { quantity: 1, totalPrice: 1080, priceIncludesTax: false, expectedQuantity: 1, expectedTotalPrice: 1080 });
+eq('9.12 伝票全体が税込明細なら明細だけ税抜には変えられない(400)', r.status, 400);
+r = await api('PUT', `/api/delivery-slips/items/${sujiLine?.id}`, { quantity: 1, totalPrice: 1100, taxRate: 10, expectedQuantity: 1, expectedTotalPrice: 1080 });
+eq('9.13 明細の税率を10%に直すと 1,100円 → 税抜1,000円/kg', [r.status, near((await ingBy('ダミー牛すじ'))?.costPerUnit)], [200, 1000]);
+const taxMenu = (await api('POST', '/api/menu-items', { name: 'ダミー税込メニュー', sellingPrice: 1100 })).json;
+const pork = await ingBy('ダミー豚バラ');
+await api('POST', '/api/recipes', { menuItemId: taxMenu.id, ingredientId: pork.id, quantity: 0.3 });
+const taxMp = (await api('GET', '/api/reports')).json.menuProfits.find((m) => m.name === 'ダミー税込メニュー');
+eq('9.14 税込1,100円・原価300円 → 原価率30%（税抜1,000円で計算）', [near(taxMp?.costPrice), taxMp?.costRate], [300, 30]);
 
 const failed = results.filter((x) => !x.ok);
 console.log(`\n結果: ${results.length - failed.length}/${results.length} PASS`);

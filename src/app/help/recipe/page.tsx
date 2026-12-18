@@ -105,11 +105,11 @@ export default function HelpRecipePage() {
               </div>
               <div className="bg-gray-50 rounded-xl px-4 py-3">
                 <p className="text-sm font-semibold text-gray-700 mb-1">原価率（%）</p>
-                <p className="text-xs text-gray-500">原価 ÷ 販売価格 × 100。30%以下が理想的です。</p>
+                <p className="text-xs text-gray-500">税抜の原価 ÷ 税抜の販売価格 × 100。販売価格は税込で入力し，原価率は店内飲食の税率10%を除いて計算します（例: 税込1,100円 → 税抜1,000円）。30%以下が理想的です。</p>
               </div>
               <div className="bg-gray-50 rounded-xl px-4 py-3">
                 <p className="text-sm font-semibold text-gray-700 mb-1">粗利（円）</p>
-                <p className="text-xs text-gray-500">販売価格 − 原価。1皿あたりの利益の目安です（人件費・光熱費は含まない）。</p>
+                <p className="text-xs text-gray-500">税抜の販売価格 − 税抜の原価。1皿あたりの利益の目安です（人件費・光熱費は含まない）。</p>
               </div>
             </div>
             <div className="flex flex-col gap-2 mt-3">

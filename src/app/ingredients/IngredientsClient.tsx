@@ -321,7 +321,7 @@ export default function IngredientsClient({ type, initialIngredients, initialCat
                 <option value="g">グラム (g)</option>
                 <option value="ml">ml</option>
               </select>
-              <input type="number" step="0.001" value={formData.costPerUnit} onChange={(e) => setFormData({ ...formData, costPerUnit: e.target.value })} placeholder="単価（円）" required className="w-full sm:w-32 border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400" />
+              <input type="number" step="0.001" value={formData.costPerUnit} onChange={(e) => setFormData({ ...formData, costPerUnit: e.target.value })} placeholder="税抜単価（円）" required className="w-full sm:w-32 border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400" />
               <input type="text" value={formData.category} onChange={(e) => setFormData({ ...formData, category: e.target.value })} placeholder="カテゴリー（任意）" className="w-full sm:w-36 border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400" />
               <button type="submit" disabled={submitting} className="bg-amber-500 text-white px-5 py-2 rounded-lg text-sm font-semibold hover:bg-amber-600 disabled:bg-gray-400 whitespace-nowrap">
                 {submitting ? '登録中…' : '登録する'}
@@ -447,7 +447,7 @@ export default function IngredientsClient({ type, initialIngredients, initialCat
                                 <select value={editDraft.unit} onChange={(e) => setEditDraft({ ...editDraft, unit: e.target.value })} className="w-full sm:w-24 text-sm border rounded-lg px-2 py-1.5 focus:outline-none focus:border-amber-400 bg-white"><option value="g">g</option><option value="ml">ml</option></select>
                                 <div className="flex items-center gap-1">
                                   <input type="number" step="0.001" value={editDraft.costPerUnit} onChange={(e) => setEditDraft({ ...editDraft, costPerUnit: e.target.value })} className="w-28 border rounded-lg px-2 py-1.5 text-sm text-right focus:outline-none focus:border-amber-400 bg-white" />
-                                  <span className="text-xs text-gray-400">円/{editDraft.unit}</span>
+                                  <span className="text-xs text-gray-400">円/{editDraft.unit}（税抜）</span>
                                 </div>
                                 <input value={editDraft.category} onChange={(e) => setEditDraft({ ...editDraft, category: e.target.value })} placeholder="カテゴリー" className="w-full sm:w-32 text-sm border rounded-lg px-2 py-1.5 focus:outline-none focus:border-amber-400 bg-white" />
                               </div>
@@ -462,7 +462,7 @@ export default function IngredientsClient({ type, initialIngredients, initialCat
                         return (
                           <div key={item.id} className="flex items-center gap-2 px-4 py-3 hover:bg-gray-50 transition group">
                             <div className="flex-1 min-w-0"><span className="text-sm font-medium">{item.name}</span></div>
-                            <span className="text-sm font-semibold text-amber-600 shrink-0">{item.costPerUnit.toFixed(2)}円/{item.unit}</span>
+                            <span className="text-sm font-semibold text-amber-600 shrink-0">{item.costPerUnit.toFixed(2)}円/{item.unit}<span className="text-[10px] text-gray-400 font-normal ml-0.5">税抜</span></span>
                             <span className="text-xs text-gray-400 shrink-0 hidden sm:inline">更新: {new Date(item.lastUpdated).toLocaleDateString('ja-JP')}</span>
                             <button onClick={() => startEdit(item)} disabled={editingId !== null} className="text-gray-300 hover:text-amber-500 disabled:opacity-20 p-1 shrink-0 transition-colors opacity-0 group-hover:opacity-100" title="編集">✏️</button>
                             <button onClick={() => deleteItem(item.id)} disabled={editingId !== null} className="text-gray-300 hover:text-red-400 disabled:opacity-20 p-1 shrink-0 transition-colors opacity-0 group-hover:opacity-100" title="削除">🗑️</button>

@@ -102,7 +102,7 @@ model Ingredient {
   storeId       String
   name          String
   unit          String                               // "g" | "ml" など
-  costPerUnit   Float                                // 円/g or 円/ml
+  costPerUnit   Float                                // 税抜の 円/登録単位（円/g, 円/ml など）
   type          String    @default("food")           // "food" | "seasoning"
   category      String?
   sortOrder     Int?
@@ -124,7 +124,7 @@ model MenuItem {
   id            String    @id @default(cuid())
   storeId       String
   name          String
-  sellingPrice  Float                                // 販売価格（円）
+  sellingPrice  Float                                // 販売価格（円・税込）。原価率は税抜（÷1.1）で計算
   category      String?
   sortOrder     Int?
   createdAt     DateTime  @default(now())
@@ -191,7 +191,9 @@ model DeliveryItem {
   ingredientId    String
   quantity        Float
   unit            String
-  totalPrice      Float
+  totalPrice      Float                                // 原本の明細金額（税込・税抜は priceIncludesTax）
+  taxRate         Int?                                 // 明細の消費税率 8 | 10。null は記録前の過去分（8%として扱う）
+  priceIncludesTax Boolean?                            // 明細金額が税込か。null は記録前の過去分（伝票の税区分から判断）
 
   deliverySlip    DeliverySlip  @relation(fields: [deliverySlipId], references: [id], onDelete: Cascade)
   ingredient      Ingredient    @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
