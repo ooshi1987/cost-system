@@ -26,8 +26,8 @@ public final class UpdateBannerModel: ObservableObject {
     }
 
     public func dismiss() {
-        dismissedThisLaunch = true
         objectWillChange.send()
+        dismissedThisLaunch = true
     }
 }
 

@@ -32,6 +32,7 @@ struct SalesDraft {
 
     var problem: String? {
         guard let stated = Format.parseNumber(statedTotal), stated >= 0 else { return "レジ締めの売上合計を入れてください" }
+        _ = stated
         if !customerCount.isEmpty, Int(customerCount) == nil { return "客数は整数で入れてください" }
         if items.isEmpty { return "決済内訳を1件以上入れてください" }
         for item in items {
@@ -39,7 +40,6 @@ struct SalesDraft {
             guard let amount = Format.parseNumber(item.amount), amount >= 0 else { return "「\(item.label)」の金額を入れてください" }
         }
         if !confirmed { return "原本と照合したらチェックを入れてください" }
-        _ = stated
         return nil
     }
 
