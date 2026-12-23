@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { NextRequest } from 'next/server';
 import { cache } from 'react';
 import { prisma } from './prisma';
+import { bearerToken } from './bearer';
 
 export type UserRole = 'tenant_admin' | 'store_staff';
 
@@ -77,9 +78,14 @@ async function authFromToken(token: string | undefined): Promise<AuthPayload | n
   return payload ? confirmAuth(payload) : null;
 }
 
+/** リクエストのログイントークン。Webは Cookie，iPhoneアプリは Bearer ヘッダー */
+export function tokenFromRequest(req: NextRequest): string | undefined {
+  return req.cookies.get('auth-token')?.value ?? bearerToken(req.headers.get('authorization'));
+}
+
 /** リクエストからAuthPayloadを取得（APIルート用） */
 export async function getAuth(req: NextRequest): Promise<AuthPayload | null> {
-  return authFromToken(req.cookies.get('auth-token')?.value);
+  return authFromToken(tokenFromRequest(req));
 }
 
 /** Server Component / Server Action からAuthPayloadを取得（同じリクエスト内では1回だけDB確認） */
