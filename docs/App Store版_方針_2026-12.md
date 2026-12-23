@@ -34,10 +34,20 @@ Web のページは全 34 画面（ヘルプ含む），ページ部分だけで
 - **B. 全画面をネイティブで再現**: 時間が大きくかかる．1月以降の Web の改修も二重になる．
 - **C. 伝票撮影と履歴だけ**: 最短だが，アプリの価値が薄く見えやすい．
 
+## 3.5 アップデートのお知らせ（初版から入れる，範囲に関係なく共通）
+
+Ryohei の要望（12/23）: Claude アプリのような「新しいバージョンが公開されています / アプリストアから最新版にアップデートできます」の帯を，Costra を含む全アプリに入れる．
+
+- 起動時と前面に戻ったときに，Apple の公開 API（iTunes Lookup: `https://itunes.apple.com/lookup?bundleId=<BundleID>&country=jp`）で App Store の最新バージョンを取り，端末のバージョン（`CFBundleShortVersionString`）と比べる．
+- 新しければ画面上部に帯を出す．「アップデート」で App Store のアプリのページ（`itms-apps://apps.apple.com/app/id<trackId>`）を開く．右上の × で閉じられる．
+- 既定の動き: × で閉じたら次に起動するまで出さない．更新の強制はしない．通信に失敗したら何も出さない．
+- 注意: Apple の Lookup は公開直後に古い番号を返すことがある（反映に数時間〜1日）．審査では問題にならない（Apple 公開 API の利用のみ）．
+- 他のアプリでも使えるよう，帯は Swift Package として独立させて作る（Costra の `ios/` 内で作り，後で別リポジトリに切り出せる形）．
+
 ## 4. 手順（決定後）
 
 1. Web 側ブランチ: Bearer 対応，アプリ用 JSON API，テスト（本番には触れない）
-2. Xcode プロジェクト（リポジトリ内 `ios/`）: SwiftUI，iOS 17 以上を想定．ビルドは Mac が要るので Mac の Claude Code で行う
+2. Xcode プロジェクト（リポジトリ内 `ios/`）: SwiftUI，iOS 17 以上を想定．アップデートのお知らせ帯（3.5）を最初から組み込む．ビルドは Mac が要るので Mac の Claude Code で行う
 3. 実機確認（開発用 DB か，本番は読み取りのみ）
 4. **ここから先は毎回了承が要る**: Web 側の main 反映・本番デプロイ / App Store Connect にアプリ登録・TestFlight / 本番に審査用デモ店舗を作成 / 審査に提出
 
