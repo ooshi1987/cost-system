@@ -8,6 +8,9 @@ struct APIError: LocalizedError, Equatable {
     var isUnauthorized: Bool { status == 401 }
 }
 
+/// エラー応答の本文（{ error, code }）。ジェネリック関数の中には型を入れ子にできないので外に置く
+private struct APIErrorBody: Decodable { let error: String?; let code: String? }
+
 /// Costra の Web API を呼ぶ。トークンは Authorization: Bearer で送る（Cookie は使わない）。
 final class APIClient: @unchecked Sendable {
     var token: String?
@@ -67,8 +70,7 @@ final class APIClient: @unchecked Sendable {
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            struct ErrorBody: Decodable { let error: String?; let code: String? }
-            let body = try? Self.decoder.decode(ErrorBody.self, from: data)
+            let body = try? Self.decoder.decode(APIErrorBody.self, from: data)
             let error = APIError(status: status, message: body?.error ?? "通信に失敗しました（\(status)）", code: body?.code)
             if error.isUnauthorized, let onUnauthorized { await onUnauthorized() }
             throw error

@@ -1,0 +1,6 @@
+# xcodegen generate で作られるもの（project.yml が原本）
+Costra.xcodeproj/
+Costra/Resources/Info.plist
+# Swift Package のビルド生成物
+.build/
+.swiftpm/
